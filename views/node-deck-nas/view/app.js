@@ -356,7 +356,7 @@ function cooling() {
     s += '</div>';
     if (alarms.length) s += '<div class="warnText">' + alarms.map(esc).join('<br>') + '</div>';
     if (c.length)
-      s += '<div class="actions"><button class="btn" data-action="fans">传感器详情 · ' + c.length + '</button></div>';
+      s += `<div class="actions"><button class="btn" data-action="fans" data-source="${n.id}">传感器详情 · ${c.length}</button></div>`;
   }
   $('cooling').innerHTML = s;
 }
@@ -420,6 +420,7 @@ function render() {
     }
   }
   if (data.climate?.configured) for (const w of data.climate.warnings) alertList.push(['机房', w]);
+  $('alerts').disabled = false;
   $('alerts').innerHTML = icon('alert') + (alertList.length ? '<b>' + alertList.length + '</b>' : '');
   if (filter && !data.nodes.some(n => n.id === filter)) filter = '';
   stats();
@@ -438,7 +439,7 @@ function render() {
     match?.focus({ preventScroll: true });
   }
   draw();
-  if ($('modal').open && detail) updateDetail();
+  if ($('modal').open) updateDetail();
 }
 function draw() {
   if (!data || $('dashboard').hidden) return;
@@ -582,10 +583,12 @@ $('chart').onpointerleave = () => {
 };
 new ResizeObserver(draw).observe($('chart'));
 $('metric').onchange = draw;
-// Resolve the selected node from every new snapshot while its dialog is open.
+// Keep the selection, never a snapshot of the dialog's contents.
 let detail = null;
 
 function detailButton() {
+  if (detail.kind === 'alerts') return $('alerts');
+  if (detail.kind === 'fans') return document.querySelector('[data-action="fans"]');
   const { id, gpu } = detail;
   return document.querySelector(
     gpu === undefined
@@ -595,7 +598,24 @@ function detailButton() {
 }
 
 function updateDetail() {
+  if (detail.kind === 'alerts') {
+    const messages = alertList.map(([k, v]) => row(k, v)).join('');
+    return modal('状态消息', messages || (stale ? '' : '当前没有硬件或采集告警。'));
+  }
   const node = data.nodes.find(n => n.id === detail.id);
+  if (detail.kind === 'fans') {
+    const sensors = node?.sample?.cooling || [];
+    const readings = sensors
+      .map(f =>
+        row(f.name + (f.label ? ' · ' + f.label : ''), fmt(f.rpm, 0, ' RPM') + (f.status ? ' · ' + f.status : '')),
+      )
+      .join('');
+    const hint = readings ? '0 RPM 表示上报值为零，横线表示无读数。' : '暂无散热采样。';
+    return modal(
+      detail.id + ' · 散热读数',
+      (node ? sampleTime(node) : '') + '<p class="muted small">' + hint + '</p>' + readings,
+    );
+  }
   if (!node) return modal(detail.id + ' · 节点详情', '当前列表中已无此节点。');
   showInfo(node, detail.gpu);
 }
@@ -604,14 +624,16 @@ function modal(title, body) {
   const dialog = $('modal');
   const previous = dialog.open ? $('modalBody').scrollTop : 0;
   $('modalTitle').textContent = title;
-  $('modalBody').innerHTML = body;
+  const warning = stale ? '<div class="warnText">连接中断，数据已过期。</div>' : '';
+  $('modalBody').innerHTML = warning + body;
   if (!dialog.open) dialog.showModal();
   $('modalBody').scrollTop = previous;
 }
 
 function sampleTime(n) {
   const time = n.ts ? new Date(n.ts * 1000).toLocaleString('zh-CN', { hour12: false }) : '未知';
-  return `<div class="sampleTime"><span class="status ${n.online ? 'green' : 'gold'}"><i class="dot"></i>${n.online ? '在线' : stale ? '连接中断 · 已过期' : '数据已过期'}</span><span>采样于 ${esc(time)}</span></div>`;
+  const status = n.online ? '在线' : stale ? '上次采样' : '数据已过期';
+  return `<div class="sampleTime"><span class="status ${n.online ? 'green' : 'gold'}"><i class="dot"></i>${status}</span><span>采样于 ${esc(time)}</span></div>`;
 }
 
 function nodeDetails(n) {
@@ -701,32 +723,14 @@ document.addEventListener('click', e => {
     win = +selected.win;
     refresh();
   }
-  if (selected.node || selected.host) {
-    detail = { id: selected.node || selected.host, gpu: selected.gpu };
-    updateDetail();
-  }
-  if (selected.action === 'fans') {
-    const n = coolingNode(data.nodes);
-    if (!n) return;
-    const sensors = n.sample.cooling;
-    modal(
-      n.id + ' · 散热读数',
-      '<p class="muted small">' +
-        (!n?.online ? '数据已过期。' : '') +
-        '0 RPM 表示上报值为零，横线表示无读数。</p>' +
-        sensors
-          .map(f =>
-            row(
-              f.name + (f.label ? ' · ' + f.label : ''),
-              fmt(f.rpm, 0, ' RPM') + (f.status ? ' · ' + f.status : ''),
-            ),
-          )
-          .join(''),
-    );
-  }
+  if (b === $('alerts')) detail = { kind: 'alerts' };
+  else if (selected.action === 'fans') detail = { kind: 'fans', id: selected.source };
+  else if (selected.node || selected.host)
+    detail = { kind: 'node', id: selected.node || selected.host, gpu: selected.gpu };
+  else return;
+  updateDetail();
 });
-$('alerts').onclick = () =>
-  modal('状态消息', alertList.length ? alertList.map(([k, v]) => row(k, v)).join('') : '当前没有硬件或采集告警。');
+$('alerts').disabled = true;
 $('close').onclick = () => $('modal').close();
 $('close').innerHTML = icon('close');
 $('refresh').innerHTML = icon('refresh');

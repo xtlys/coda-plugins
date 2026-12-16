@@ -31,6 +31,45 @@ def asset(route):
     route.fulfill(path=VIEW / name, content_type=mime[name.split('.')[-1]])
 
 
+def refresh(page, changes):
+    page.evaluate(changes + ";document.dispatchEvent(new Event('visibilitychange'))")
+
+
+def check_live_dialogs(page):
+    dialog = page.get_by_role('dialog')
+    page.locator('[data-action="fans"]').click()
+    expect(dialog).to_contain_text('1200 RPM')
+    refresh(page, "snap.nodes[0].sample.cooling[0].rpm=2400")
+    expect(dialog).to_contain_text('2400 RPM')
+    refresh(page, "window.disconnected=true")
+    expect(dialog).to_contain_text('连接中断')
+    expect(dialog).to_contain_text('已过期')
+    expect(dialog).to_contain_text('2400 RPM')
+    refresh(page, "window.disconnected=false; snap.nodes[0].sample.cooling[0].rpm=1800")
+    expect(dialog).to_contain_text('1800 RPM')
+    expect(dialog).not_to_contain_text('已过期')
+    refresh(page, "snap.nodes[0].sample.cooling=[]")
+    expect(dialog).to_contain_text('暂无散热采样')
+    expect(dialog).not_to_contain_text('1800 RPM')
+    page.locator('#close').click()
+
+    refresh(page, "snap.nodes.forEach(n=>n.sample.warnings=[])")
+    expect(page.locator('#alerts b')).to_have_count(0)
+    page.locator('#alerts').click()
+    expect(dialog).to_contain_text('当前没有硬件或采集告警')
+    refresh(page, "snap.nodes[0].online=false")
+    expect(dialog).to_contain_text('节点数据过期')
+    expect(dialog).to_contain_text('cluster-a')
+    refresh(page, "window.disconnected=true")
+    expect(dialog).to_contain_text('连接中断')
+    expect(dialog).to_contain_text('已过期')
+    expect(dialog).not_to_contain_text('当前没有硬件或采集告警')
+    refresh(page, "window.disconnected=false; snap.nodes[0].online=true")
+    expect(dialog).to_contain_text('当前没有硬件或采集告警')
+    expect(dialog).not_to_contain_text('已过期')
+    page.locator('#close').click()
+
+
 def check(browser, width):
     snapshot = dict(now=NOW, window=900, bucket=10, nodes=[node('cluster-a', 4), node('cluster-b', 2)],
                     climate=dict(configured=True, room_c=23.5, ac=dict(mode='off', target_c=23)))
@@ -86,6 +125,7 @@ def check(browser, width):
     expect(loc('[data-win="604800"]')).to_have_attribute('aria-pressed', 'true')
     loc('[data-filter=""]').click()
     expect(loc('button[data-gpu]')).to_have_count(6)
+    check_live_dialogs(page)
     page.evaluate("window.snap.nodes[1].sample=null;document.dispatchEvent(new Event('visibilitychange'))")
     expect(loc('[data-card="cluster-b"]')).to_contain_text('待上报')
     loc('[data-card="cluster-b"] .status').click()
