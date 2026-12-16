@@ -1,0 +1,21 @@
+{
+  "name": "node-deck-nas",
+  "displayName": "计算中心",
+  "description": "在 Coda 空间只读查看计算节点、GPU、散热、机房环境和历史趋势。",
+  "version": "1.1.0",
+  "type": "module",
+  "engines": { "coda": 26 },
+  "categories": ["机器与资源"],
+  "icon": { "symbol": "server.rack", "color": "indigo" },
+  "main": "main.mjs",
+  "contributes": {
+    "views": [{
+      "id": "node-deck-nas",
+      "title": "计算中心",
+      "entry": "view/index.html",
+      "in": ["page"],
+      "icon": "server.rack",
+      "frame": "canvas"
+    }]
+  }
+}
