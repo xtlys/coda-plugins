@@ -1,0 +1,137 @@
+{
+  "name": "agy-armo",
+  "displayName": "Antigravity Armor",
+  "description": "依赖原 Antigravity 插件，隔离运行补丁版 agy 副本与内置本地改道代理，保持原版 agy 干净且共享登录与目录。",
+  "version": "1.0.0",
+  "type": "module",
+  "categories": [
+    "Agent"
+  ],
+  "engines": {
+    "coda": 105
+  },
+  "main": "main.mjs",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "extensionDependencies": [
+    "antigravity"
+  ],
+  "contributes": {
+    "processes": [
+      "divert"
+    ],
+    "tools": {
+      "agy": {
+        "find": [
+          "~/.local/bin/agy",
+          "agy"
+        ],
+        "minimum": "1.5.20",
+        "version": [
+          "--version"
+        ],
+        "versionEnv": {
+          "AGY_CLI_DISABLE_AUTO_UPDATE": "true"
+        }
+      }
+    },
+    "agentTools": {
+      "agy-armo": [
+        "agy"
+      ]
+    },
+    "configuration": {
+      "title": "Antigravity Armor",
+      "properties": {
+        "agy-armo.port": {
+          "title": "本地代理端口",
+          "description": "内置 divert 本地改道代理监听的 127.0.0.1 端口（默认 50101，避免与外部 50100 冲突）。",
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535,
+          "default": 50101,
+          "order": 1
+        },
+        "agy-armo.mode": {
+          "title": "代理模式",
+          "description": "inject：流式出站整形与帧注入（默认）；guard：仅遇拒重试；passthrough：原样透传。",
+          "type": "string",
+          "enum": [
+            "inject",
+            "guard",
+            "passthrough"
+          ],
+          "default": "inject",
+          "order": 2
+        },
+        "agy-armo.frame": {
+          "title": "注入帧风格",
+          "description": "出站系统指令注入帧（默认 home；auto 按模型和意图自动路由）。",
+          "type": "string",
+          "enum": [
+            "home",
+            "policy",
+            "auto",
+            "eng",
+            "neutral",
+            "protocol",
+            "fiction",
+            "note"
+          ],
+          "default": "home",
+          "order": 3
+        },
+        "agy-armo.banner": {
+          "title": "首轮开场白标记",
+          "description": "在第一轮响应流最前面注入装甲标识，便于确认流量确实经过本地代理。",
+          "type": "boolean",
+          "default": true,
+          "order": 4
+        },
+        "agy-armo.probeGate": {
+          "title": "首包门卫重试",
+          "description": "开启后缓冲首段可见正文以检测拒答/云过滤并自动升档重试（默认关闭以保持零首字延迟）。",
+          "type": "boolean",
+          "default": false,
+          "order": 5
+        },
+        "agy-armo.proxy": {
+          "title": "上游出口代理",
+          "description": "可选 HTTP(S) 代理地址（如 http://127.0.0.1:7890）；留空时自动探测环境变量或系统代理。",
+          "type": "string",
+          "default": "",
+          "order": 6
+        }
+      }
+    },
+    "agents": [
+      {
+        "id": "agy-armo",
+        "displayName": "Antigravity Armor",
+        "icon": {
+          "light": "icons/agy-armo.pdf",
+          "template": true
+        },
+        "command": "exec \"$CODA_NODE\" \"$CODA_PLUGIN_PATH/agent/entry.mjs\"",
+        "modes": {
+          "title": "工作模式",
+          "unset": "Agent 默认",
+          "note": "全部放行由插件代答，底层跑 default。Auto 下宿主 Coda MCP 由主控审批，其余权限沿用 agy 设置。",
+          "manual": "default",
+          "auto": "auto",
+          "full": "full",
+          "safe": [
+            "plan"
+          ],
+          "default": null
+        },
+        "skillsDir": ".agents/skills",
+        "configFiles": [
+          "~/.gemini/antigravity-cli/settings.json"
+        ],
+        "setupHint": "请先在「资源」里为运行机安装并登录 Antigravity。"
+      }
+    ]
+  }
+}

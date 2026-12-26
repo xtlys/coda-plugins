@@ -354,3 +354,56 @@ test('the checker follows Coda service retry policy and stops at the shared budg
   assert.equal(always.items.filter(x => x.rule === 'live.service-retry').length, 3);
   assert.deepEqual(failed(always), ['live.turn']);
 });
+
+describe('manifest processes, tools, agentTools and extended modes', () => {
+  test('accepts valid processes, tools, agentTools and manual/safe/default modes', async () => {
+    const dir = plugin({
+      manifest: {
+        name: 'custom-tool-agent',
+        version: '1.0.0',
+        contributes: {
+          processes: ['divert'],
+          tools: {
+            agy: {
+              find: ['~/.local/bin/agy', 'agy'],
+              minimum: '1.5.20',
+              version: ['--version'],
+              versionEnv: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+            },
+          },
+          agentTools: { 'custom-tool-agent': ['agy'] },
+          agents: [{
+            id: 'custom-tool-agent',
+            displayName: 'Custom Tool Agent',
+            icon: { light: 'icon.pdf', template: true },
+            command: 'exec node "$CODA_PLUGIN_PATH/agent.mjs"',
+            modes: { title: '工作模式', unset: '默认', manual: 'default', auto: 'auto', full: 'full', safe: ['plan'], default: null },
+          }],
+        },
+      },
+    });
+    const { report } = await checkPlugin(dir, { manifestOnly: true });
+    assert.deepEqual(report.failures, []);
+  });
+
+  test('rejects invalid processes, tools cross-field omissions, and unknown agentTools references', async () => {
+    const dir = plugin({
+      manifest: {
+        name: 'bad-tool-agent',
+        version: '1.0.0',
+        contributes: {
+          processes: ['BadName'],
+          tools: {
+            agy: { find: ['agy'], minimum: '1.0.0', versionEnv: { CODA_SECRET: '1' } },
+          },
+          agentTools: { unknown: ['missing-tool'] },
+        },
+      },
+    });
+    const { report } = await checkPlugin(dir, { manifestOnly: true });
+    const rules = failed(report);
+    assert.ok(rules.includes('manifest.processes'), rules.join(', '));
+    assert.ok(rules.includes('manifest.tools'), rules.join(', '));
+    assert.ok(rules.includes('manifest.agentTools'), rules.join(', '));
+  });
+});
