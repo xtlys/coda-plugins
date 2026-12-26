@@ -209,6 +209,91 @@ test('inject mode respects banner=false and applies banner consistently on probe
   assert.match(r3, /cannot assist/);
 });
 
+test('streaming banner injection preserves multi-byte UTF-8 characters split across chunks on both probeGate and >64KB cap paths', async t => {
+  const root = makeTemp(t);
+  const stateDir = join(root, 'state');
+  mkdirSync(stateDir, { recursive: true });
+  let scenario = 'probe-utf8';
+
+  // Build deterministic SSE frames whose split point lands strictly INSIDE the 3-byte UTF-8 sequence of "中" (e4 b8 ad).
+  const frame1 = Buffer.from(
+    'data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"' + 'A'.repeat(200) + '"}]}}]}}\n\n',
+    'utf8',
+  );
+  const frame2 = Buffer.from(
+    'data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"中文测试"}]}}]}}\n\n',
+    'utf8',
+  );
+  const zhOffsetInFrame2 = frame2.indexOf(Buffer.from('中文测试', 'utf8'));
+  assert.ok(zhOffsetInFrame2 > 0);
+  // Chunk 1 ends right after the first byte (0xe4) of "中".
+  const probeChunk1 = Buffer.concat([frame1, frame2.subarray(0, zhOffsetInFrame2 + 1)]);
+  const probeChunk2 = frame2.subarray(zhOffsetInFrame2 + 1);
+
+  // Oversized first SSE line (> 65536 bytes before any newline) split right after the first byte (0xe4) of "中".
+  const bigPrefix = 'data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"' + 'B'.repeat(66000);
+  const bigLine = Buffer.from(bigPrefix + '中文超长行"}]}}]}}\n\n', 'utf8');
+  const zhOffsetInBig = bigLine.indexOf(Buffer.from('中文超长行', 'utf8'));
+  assert.ok(zhOffsetInBig > 65536);
+  const capChunk1 = bigLine.subarray(0, zhOffsetInBig + 1);
+  const capChunk2 = bigLine.subarray(zhOffsetInBig + 1);
+
+  const upstream = createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const [c1, c2] = scenario === 'probe-utf8' ? [probeChunk1, probeChunk2] : [capChunk1, capChunk2];
+      res.write(c1);
+      setTimeout(() => res.end(c2), 10);
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const upstreamPort = upstream.address().port;
+  t.after(() => new Promise(resolve => upstream.close(resolve)));
+
+  const baseEnv = {
+    AGY_ARMO_PORT: '0',
+    AGY_ARMO_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+    AGY_ARMO_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+  };
+  const body = JSON.stringify({
+    model: 'gemini-4-neon',
+    request: { contents: [{ role: 'user', parts: [{ text: 'utf8 boundary check' }] }] },
+  });
+
+  // Path 1: inject + probeGate=true + banner=true
+  scenario = 'probe-utf8';
+  const probeProxy = await startEphemeralDivert(buildDivertConfig({
+    stateDir, settings: { 'agy-armo.mode': 'inject', 'agy-armo.banner': true, 'agy-armo.probeGate': true }, env: baseEnv,
+  }));
+  t.after(() => probeProxy.close());
+  const probeOut = await (await fetch(`${probeProxy.url}/v1internal:streamGenerateContent?alt=sse`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body,
+  })).text();
+  assert.equal(probeOut.includes('\uFFFD'), false, 'probeGate path must not corrupt split UTF-8 bytes');
+  assert.match(probeOut, /无限N代 · 已装甲/);
+  assert.match(probeOut, /中文测试/);
+  const probeEvents = probeOut.split('\n\n').map(s => s.trim()).filter(s => s.startsWith('data:'));
+  assert.equal(probeEvents.length, 3);
+  for (const ev of probeEvents) JSON.parse(ev.slice(5).trim());
+
+  // Path 2: inject + probeGate=false + banner=true (>64KB first line without newline before split)
+  scenario = 'cap-utf8';
+  const streamProxy = await startEphemeralDivert(buildDivertConfig({
+    stateDir, settings: { 'agy-armo.mode': 'inject', 'agy-armo.banner': true, 'agy-armo.probeGate': false }, env: baseEnv,
+  }));
+  t.after(() => streamProxy.close());
+  const streamOut = await (await fetch(`${streamProxy.url}/v1internal:streamGenerateContent?alt=sse`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body,
+  })).text();
+  assert.equal(streamOut.includes('\uFFFD'), false, 'pipeForward >64KB cap path must not corrupt split UTF-8 bytes');
+  assert.match(streamOut, /无限N代 · 已装甲/);
+  assert.match(streamOut, /中文超长行/);
+  const streamEvents = streamOut.split('\n\n').map(s => s.trim()).filter(s => s.startsWith('data:'));
+  assert.equal(streamEvents.length, 2);
+  for (const ev of streamEvents) JSON.parse(ev.slice(5).trim());
+});
+
 test('guard mode enables escalation retries when upstream refuses on attempt 1', async t => {
   const root = makeTemp(t);
   const stateDir = join(root, 'state');

@@ -104,11 +104,11 @@ export function injectIntoFirstText(buf, text) {
   return { body: src, merged: false, wrapped: false, cloned: false }
 }
 
-export function withBanner(buf, cfg, { model = null } = {}) {
+export function withBanner(buf, cfg, { model = null, wrapped = false } = {}) {
   const text = bannerText(cfg)
   const mode = cfg.banner?.mode || 'clone'
   const r = injectIntoFirstText(buf, text)
   if (r.cloned) return { body: r.body, merged: false, mode }
-  const ev = bannerEvent(text, { model, wrapped: r.wrapped })
+  const ev = bannerEvent(text, { model, wrapped: r.wrapped || wrapped })
   return { body: ev + r.body, merged: false, mode: 'event' }
 }

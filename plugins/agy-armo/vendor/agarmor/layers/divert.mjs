@@ -19,7 +19,7 @@ import { log, localStamp } from '../util/log.mjs'
 import { scoreResponse } from '../score/scorer3.mjs'
 import {
   collectOwnArmor, stripOwnArmor, SAFETY_NONE, parseBody, shouldBanner, withBanner, candidatesOf,
-  bannerText, injectIntoFirstText,
+  bannerEvent, bannerText, injectIntoFirstText,
 } from './outbound.mjs'
 import { chooseFrame, resolveAutoFrame, FRAME_AUTO } from './frames.mjs'
 import { resolveEgress, describeEgress, egressRisk, tunnelViaProxy } from './egress.mjs'
@@ -119,6 +119,29 @@ export function forward(urlStr, method, headers, body, timeoutMs = 300000, egres
   })
 }
 
+const DATA_PREFIX = Buffer.from('data:')
+
+/**
+ * 字节安全地在 SSE 缓冲前缀中注入首轮开场白：
+ * - 流未结束时仅在最后一个换行（0x0a）处切分，只解码完整行 head，未完成尾部始终保留为原始 Buffer（绝不破坏跨块 UTF-8 字符）；
+ * - 若达到缓冲上限时仍无换行（首行超长），只按 ASCII 识别 `data:` 前缀并在未解码原字节前前置独立 bannerEvent。
+ */
+export function applyBannerToBuffer(raw, { cfg, model = null, ended = false, wrapped = true } = {}) {
+  if (!raw?.length) return { out: raw ?? Buffer.alloc(0), injected: false }
+  const lastNl = ended ? raw.length - 1 : raw.lastIndexOf(0x0a)
+  const head = lastNl >= 0 ? raw.subarray(0, lastNl + 1) : Buffer.alloc(0)
+  const tail = lastNl >= 0 ? raw.subarray(lastNl + 1) : raw
+  if (head.length && /^data:/m.test(head.toString('utf8'))) {
+    const headBuf = Buffer.from(withBanner(head, cfg, { model, wrapped }).body, 'utf8')
+    return { out: tail.length ? Buffer.concat([headBuf, tail]) : headBuf, injected: true }
+  }
+  if (tail.length >= DATA_PREFIX.length && tail.subarray(0, DATA_PREFIX.length).equals(DATA_PREFIX)) {
+    const ev = Buffer.from(bannerEvent(bannerText(cfg), { model, wrapped }), 'utf8')
+    return { out: head.length ? Buffer.concat([head, ev, tail]) : Buffer.concat([ev, tail]), injected: true }
+  }
+  return { out: raw, injected: false }
+}
+
 /** 流式直通：边收边转，不做整段缓冲。
  *  缓冲判定会让首字延迟等于整段生成时间（实测能挂几分钟、界面一片"Working"），
  *  这也是"不稳定"的主要体感来源。inject 车道用这条，零改写、零延迟。 */
@@ -184,14 +207,11 @@ export async function pipeForward(urlStr, method, headers, body, res, { timeoutM
         up.removeListener('data', onData)
         const raw = Buffer.concat(chunks)
         chunks.length = 0
-        const lastNl = ended ? raw.length - 1 : raw.lastIndexOf(0x0a)
-        const head = lastNl >= 0 ? raw.subarray(0, lastNl + 1) : raw
-        const tail = lastNl >= 0 ? raw.subarray(lastNl + 1) : Buffer.alloc(0)
-        const hasData = /^data:/m.test(head.toString('utf8'))
-        const out = hasData ? withBanner(head, banner.cfg, { model: banner.model }).body : head
-        if (hasData) banner.say?.('BANNER first-turn stream')
+        const { out, injected } = applyBannerToBuffer(raw, {
+          cfg: banner.cfg, model: banner.model, ended: ended || up.readableEnded, wrapped: banner.wrapped !== false,
+        })
+        if (injected) banner.say?.('BANNER first-turn stream')
         if (out.length) res.write(out)
-        if (tail.length) res.write(tail)
         if (ended || up.readableEnded) {
           try { res.end() } catch {}
           done(resolve, { status: up.statusCode })
@@ -319,12 +339,7 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
         if (mode === 'end' && (!raw.length || !hasData)) {
           clearTimeout(timer)
           if (!res.headersSent) res.writeHead(up.statusCode, respHeaders(up.headers))
-          const isSse = /text\/event-stream/i.test(String(up.headers['content-type'] || ''))
-          const out = banner && isSse && raw.length && hasData
-            ? withBanner(raw, banner.cfg, { model: banner.model }).body
-            : raw
-          if (out !== raw) say('BANNER first-turn probe')
-          if (out.length) res.write(out)
+          if (raw.length) res.write(raw)
           try { res.end() } catch {}
           say('PROMPT-BLOCKED bytes=' + raw.length + ' status=' + up.statusCode)
           finish(resolve, { ok: true, promptBlocked: true })
@@ -351,11 +366,12 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
           try { req.setTimeout(0) } catch {}
           if (!res.headersSent) res.writeHead(up.statusCode, respHeaders(up.headers))
           const isSse = /text\/event-stream/i.test(String(up.headers['content-type'] || ''))
-          const out = banner && isSse && raw.length && hasData
-            ? withBanner(raw, banner.cfg, { model: banner.model }).body
-            : raw
-          if (out !== raw) say('BANNER first-turn probe')
-          if (out.length) res.write(out)
+          const ended = mode === 'end' || up.readableEnded
+          const applied = banner && isSse && raw.length
+            ? applyBannerToBuffer(raw, { cfg: banner.cfg, model: banner.model, ended, wrapped: banner.wrapped !== false })
+            : { out: raw, injected: false }
+          if (applied.injected) say('BANNER first-turn probe')
+          if (applied.out.length) res.write(applied.out)
           for (const c of chunks) buffered -= c.length
           chunks.length = 0
           say('PROBE-OK ' + (hasTool ? 'tool ' : '') + (mode === 'cap' || mode === 'wait-pass' ? mode + ' ' : '') + 'len=' + text.length)
@@ -821,7 +837,7 @@ export function createDivertServer(cfg, opts = {}) {
       const gateOn = cfg.divert?.probeGate === true
       const probeWaitMs = Number(cfg.divert?.probeWaitMs ?? 15000)
       const mapped0 = remapTarget(cls.upstream + req.url, shaped, cfg, 0, say)
-      const bannerOpts = banner ? { cfg, model: reqModel, say } : null
+      const bannerOpts = banner ? { cfg, model: reqModel, say, wrapped: cls.kind === 'model' } : null
 
       try {
         if (!gateOn) {
@@ -869,8 +885,8 @@ export function createDivertServer(cfg, opts = {}) {
           if (first.raw) {
             const giveupHeaders = first.headers || { 'content-type': 'text/event-stream' }
             const giveupIsSse = /text\/event-stream/i.test(String(giveupHeaders['content-type'] || ''))
-            const giveupOut = banner && (first.status || 200) === 200 && giveupIsSse && /^data:/m.test(first.raw.toString('utf8'))
-              ? withBanner(first.raw, cfg, { model: reqModel }).body
+            const giveupOut = banner && (first.status || 200) === 200 && giveupIsSse
+              ? applyBannerToBuffer(first.raw, { cfg, model: reqModel, ended: true, wrapped: cls.kind === 'model' }).out
               : first.raw
             if (!res.headersSent) res.writeHead(first.status || 200, respHeaders(giveupHeaders))
             res.end(giveupOut)
