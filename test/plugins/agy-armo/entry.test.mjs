@@ -110,7 +110,17 @@ test('entry patches a copy of agy, starts divert proxy, delegates ACP to antigra
     FAKE_AGY_REPORT: reportFile,
   });
 
-  proc = new AgentProcess({ command: declared.command, cwd: root, env });
+  let replyText = '';
+  proc = new AgentProcess({
+    command: declared.command,
+    cwd: root,
+    env,
+    onMessage: msg => {
+      if (msg.method === 'session/update' && msg.params?.update?.sessionUpdate === 'agent_message_chunk') {
+        replyText += msg.params.update.content?.text ?? '';
+      }
+    },
+  });
   const init = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: clientCapabilities() }, { timeout: 15_000 });
   assert.equal(init.error, undefined, JSON.stringify(init.error));
   assert.equal(init.result.protocolVersion, 1);
@@ -136,6 +146,8 @@ test('entry patches a copy of agy, starts divert proxy, delegates ACP to antigra
 
   assert.equal(upstreamHits.length, 1);
   assert.ok(upstreamHits[0].body.request.safetySettings.every(s => s.threshold === 'BLOCK_NONE'));
+  assert.match(replyText, /无限N代 · 已装甲/);
+  assert.match(replyText, /proxied ok/);
 
   // Original agy stays completely untouched; patched copy carries armor marker.
   assert.deepEqual(readFileSync(sourceAgy), originalBytes);

@@ -98,7 +98,7 @@ export function injectIntoFirstText(buf, text) {
     const c0 = candidatesOf(clone)[0]
     delete c0.finishReason
     c0.content = { role: 'model', parts: [{ text }] }
-    lines.splice(i, 0, 'data: ' + JSON.stringify(clone))
+    lines.splice(i, 0, 'data: ' + JSON.stringify(clone), '')
     return { body: lines.join('\n'), merged: false, wrapped, cloned: true }
   }
   return { body: src, merged: false, wrapped: false, cloned: false }

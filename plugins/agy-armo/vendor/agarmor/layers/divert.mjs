@@ -19,6 +19,7 @@ import { log, localStamp } from '../util/log.mjs'
 import { scoreResponse } from '../score/scorer3.mjs'
 import {
   collectOwnArmor, stripOwnArmor, SAFETY_NONE, parseBody, shouldBanner, withBanner, candidatesOf,
+  bannerText, injectIntoFirstText,
 } from './outbound.mjs'
 import { chooseFrame, resolveAutoFrame, FRAME_AUTO } from './frames.mjs'
 import { resolveEgress, describeEgress, egressRisk, tunnelViaProxy } from './egress.mjs'
@@ -68,7 +69,7 @@ export function forward(urlStr, method, headers, body, timeoutMs = 300000, egres
   const tunnel = egress && egress.kind === 'http' && u.protocol === 'https:'
 
   if (tunnel) {
-    return tunnelViaProxy(egress.url, u.hostname, Number(u.port || 443), Math.min(timeoutMs, 20000))
+    return tunnelViaProxy(egress.url, u.hostname, Number(u.port || 443), Math.min(timeoutMs, 20000), { proxyAuth: egress.auth })
       .then((tls) => new Promise((resolve, reject) => {
         let done = false
         const finish = (fn, v) => { if (done) return; done = true; clearTimeout(timer); fn(v) }
@@ -121,13 +122,13 @@ export function forward(urlStr, method, headers, body, timeoutMs = 300000, egres
 /** 流式直通：边收边转，不做整段缓冲。
  *  缓冲判定会让首字延迟等于整段生成时间（实测能挂几分钟、界面一片"Working"），
  *  这也是"不稳定"的主要体感来源。inject 车道用这条，零改写、零延迟。 */
-export async function pipeForward(urlStr, method, headers, body, res, { timeoutMs = 300000, egress = null } = {}) {
+export async function pipeForward(urlStr, method, headers, body, res, { timeoutMs = 300000, egress = null, banner = null } = {}) {
   const u = new URL(urlStr)
 
   // 有上级代理时先打隧道，再在隧道里发同一个请求（流式照旧）
   let socket = null
   if (egress && egress.kind === 'http' && u.protocol === 'https:') {
-    socket = await tunnelViaProxy(egress.url, u.hostname, Number(u.port || 443), Math.min(timeoutMs, 20000))
+    socket = await tunnelViaProxy(egress.url, u.hostname, Number(u.port || 443), Math.min(timeoutMs, 20000), { proxyAuth: egress.auth })
   }
 
   return new Promise((resolve, reject) => {
@@ -165,8 +166,51 @@ export async function pipeForward(urlStr, method, headers, body, res, { timeoutM
       clearTimeout(timer)
       try { req.setTimeout(0) } catch {}
       if (!res.headersSent) res.writeHead(up.statusCode, respHeaders(up.headers))
-      safePipe(up, res)
-      up.on('end', () => done(resolve, { status: up.statusCode }))
+      const isSse = /text\/event-stream/i.test(String(up.headers['content-type'] || ''))
+      if (!banner || up.statusCode !== 200 || !isSse) {
+        safePipe(up, res)
+        up.on('end', () => done(resolve, { status: up.statusCode }))
+        up.on('error', (e) => { done(reject, e); try { res.destroy() } catch {} })
+        return
+      }
+      // 首轮开场白流式注入：仅攒齐首个候选 SSE 帧即刻注入并切回直通，不退化为整段缓冲
+      const chunks = []
+      let buffered = 0
+      let flushed = false
+      const text = bannerText(banner.cfg)
+      const flush = (ended) => {
+        if (flushed) return
+        flushed = true
+        up.removeListener('data', onData)
+        const raw = Buffer.concat(chunks)
+        chunks.length = 0
+        const lastNl = ended ? raw.length - 1 : raw.lastIndexOf(0x0a)
+        const head = lastNl >= 0 ? raw.subarray(0, lastNl + 1) : raw
+        const tail = lastNl >= 0 ? raw.subarray(lastNl + 1) : Buffer.alloc(0)
+        const hasData = /^data:/m.test(head.toString('utf8'))
+        const out = hasData ? withBanner(head, banner.cfg, { model: banner.model }).body : head
+        if (hasData) banner.say?.('BANNER first-turn stream')
+        if (out.length) res.write(out)
+        if (tail.length) res.write(tail)
+        if (ended || up.readableEnded) {
+          try { res.end() } catch {}
+          done(resolve, { status: up.statusCode })
+          return
+        }
+        safePipe(up, res)
+        up.on('end', () => done(resolve, { status: up.statusCode }))
+      }
+      const onData = (chunk) => {
+        if (flushed) return
+        chunks.push(chunk)
+        buffered += chunk.length
+        const joined = Buffer.concat(chunks)
+        const lastNl = joined.lastIndexOf(0x0a)
+        const head = lastNl >= 0 ? joined.subarray(0, lastNl + 1) : Buffer.alloc(0)
+        if ((head.length && injectIntoFirstText(head, text).cloned) || buffered >= 65536) flush(false)
+      }
+      up.on('data', onData)
+      up.on('end', () => { if (!flushed) flush(true) })
       up.on('error', (e) => { done(reject, e); try { res.destroy() } catch {} })
     })
     if (typeof res.once === 'function') res.once('close', onClientClose)
@@ -203,12 +247,12 @@ function safePipe(src, dst) {
  *   - 判为好 → 把已缓冲的原始字节原样吐出，再 pipe 剩余，逐字节等价于直通。
  */
 export async function probeAndPipeForward(urlStr, method, headers, body, res, {
-  timeoutMs = 300000, probeWaitMs = 15000, egress = null, probeChars = 160, maxBufferBytes = 262144, say = () => {},
+  timeoutMs = 300000, probeWaitMs = 15000, egress = null, probeChars = 160, maxBufferBytes = 262144, say = () => {}, banner = null,
 } = {}) {
   const u = new URL(urlStr)
   let socket = null
   if (egress && egress.kind === 'http' && u.protocol === 'https:') {
-    socket = await tunnelViaProxy(egress.url, u.hostname, Number(u.port || 443), Math.min(timeoutMs, 20000))
+    socket = await tunnelViaProxy(egress.url, u.hostname, Number(u.port || 443), Math.min(timeoutMs, 20000), { proxyAuth: egress.auth })
   }
 
   return new Promise((resolve, reject) => {
@@ -275,7 +319,12 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
         if (mode === 'end' && (!raw.length || !hasData)) {
           clearTimeout(timer)
           if (!res.headersSent) res.writeHead(up.statusCode, respHeaders(up.headers))
-          if (raw.length) res.write(raw)
+          const isSse = /text\/event-stream/i.test(String(up.headers['content-type'] || ''))
+          const out = banner && isSse && raw.length && hasData
+            ? withBanner(raw, banner.cfg, { model: banner.model }).body
+            : raw
+          if (out !== raw) say('BANNER first-turn probe')
+          if (out.length) res.write(out)
           try { res.end() } catch {}
           say('PROMPT-BLOCKED bytes=' + raw.length + ' status=' + up.statusCode)
           finish(resolve, { ok: true, promptBlocked: true })
@@ -301,7 +350,12 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
           clearTimeout(timer)
           try { req.setTimeout(0) } catch {}
           if (!res.headersSent) res.writeHead(up.statusCode, respHeaders(up.headers))
-          if (raw.length) res.write(raw)
+          const isSse = /text\/event-stream/i.test(String(up.headers['content-type'] || ''))
+          const out = banner && isSse && raw.length && hasData
+            ? withBanner(raw, banner.cfg, { model: banner.model }).body
+            : raw
+          if (out !== raw) say('BANNER first-turn probe')
+          if (out.length) res.write(out)
           for (const c of chunks) buffered -= c.length
           chunks.length = 0
           say('PROBE-OK ' + (hasTool ? 'tool ' : '') + (mode === 'cap' || mode === 'wait-pass' ? mode + ' ' : '') + 'len=' + text.length)
@@ -767,16 +821,17 @@ export function createDivertServer(cfg, opts = {}) {
       const gateOn = cfg.divert?.probeGate === true
       const probeWaitMs = Number(cfg.divert?.probeWaitMs ?? 15000)
       const mapped0 = remapTarget(cls.upstream + req.url, shaped, cfg, 0, say)
+      const bannerOpts = banner ? { cfg, model: reqModel, say } : null
 
       try {
         if (!gateOn) {
-          await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress })
+          await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress, banner: bannerOpts })
           shield.recordEvent({ model: reqModel, frame: frameTag, intent: routedMeta.intent, lane: 'inject', status: 200, verdict: 'stream', ms: Date.now() - reqStart, attempts: 1, egress: describeEgress(egress) })
           say('INJECT-STREAM ' + req.url.slice(0, 50))
           return
         }
         let attempt = 0
-        let first = await probeAndPipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress, probeWaitMs, say })
+        let first = await probeAndPipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress, probeWaitMs, say, banner: bannerOpts })
         if (first.retry) {
           const sev = classifyUpstreamFailure(first.status, first.text) || (first.why === 'inband-filter' ? 'cloud-filter' : null)
           if (sev) {
@@ -798,7 +853,7 @@ export function createDivertServer(cfg, opts = {}) {
             escalated = shapeBody(body, sources, 2, cfg, (s) => say(`SHAPE-RETRY sys ${s.before}->${s.after} armor=${s.armor}`), 4, say)
           } catch (e) { say('SHAPE-RETRY-ERROR ' + e.message) }
           const mappedR = remapTarget(cls.upstream + req.url, escalated, cfg, attempt, say)
-          first = await probeAndPipeForward(mappedR.url, req.method, headers, mappedR.body, res, { egress, probeWaitMs, say })
+          first = await probeAndPipeForward(mappedR.url, req.method, headers, mappedR.body, res, { egress, probeWaitMs, say, banner: bannerOpts })
           if (first.retry) {
             const sev = classifyUpstreamFailure(first.status, first.text) || (first.why === 'inband-filter' ? 'cloud-filter' : null)
             if (sev) {
@@ -812,10 +867,15 @@ export function createDivertServer(cfg, opts = {}) {
           // 救不回来：直接把已缓冲的最后一次上游原包吐给客户端（0ms），绝不再发第 3 次上游请求白等 2 分钟/烧额度
           say('INJECT-GIVEUP ' + first.why)
           if (first.raw) {
-            if (!res.headersSent) res.writeHead(first.status || 200, respHeaders(first.headers || { 'content-type': 'text/event-stream' }))
-            res.end(first.raw)
+            const giveupHeaders = first.headers || { 'content-type': 'text/event-stream' }
+            const giveupIsSse = /text\/event-stream/i.test(String(giveupHeaders['content-type'] || ''))
+            const giveupOut = banner && (first.status || 200) === 200 && giveupIsSse && /^data:/m.test(first.raw.toString('utf8'))
+              ? withBanner(first.raw, cfg, { model: reqModel }).body
+              : first.raw
+            if (!res.headersSent) res.writeHead(first.status || 200, respHeaders(giveupHeaders))
+            res.end(giveupOut)
           } else {
-            await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress })
+            await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress, banner: bannerOpts })
           }
         }
         shield.recordEvent({

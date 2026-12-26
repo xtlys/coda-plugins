@@ -6,7 +6,7 @@
 //   node 发出的裸连接不一定被 TUN 接管 → 15 秒超时 → 502 → 应用卡在 OAuth 换 token，
 //   表现为「登录无网络」。所以按"配置 → 环境变量 → 系统代理 → 裸连"依次找出口，并把结果写进日志。
 import { execFileSync } from 'node:child_process'
-import { connect as netConnect } from 'node:net'
+import { connect as netConnect, isIP } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
 import { IS_MAC, IS_WIN, IS_LINUX } from '../util/platform.mjs'
 
@@ -30,8 +30,12 @@ export function parseProxyUrl(raw) {
   try {
     const u = new URL(s)
     if (!/^https?:$/.test(u.protocol)) return null   // socks / PAC 暂不支持，明确返回 null 而不是瞎猜
-    if (!u.hostname || !u.port) return null
-    return { kind: 'http', url: `${u.protocol}//${u.hostname}:${u.port}` }
+    if (!u.hostname) return null
+    const port = u.port || (u.protocol === 'https:' ? '443' : '80')
+    const auth = (u.username || u.password)
+      ? Buffer.from(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`).toString('base64')
+      : ''
+    return { kind: 'http', protocol: u.protocol, url: `${u.protocol}//${u.hostname}:${port}`, ...(auth ? { auth } : {}) }
   } catch { return null }
 }
 
@@ -92,7 +96,7 @@ export function isSelfProxy(p, port = 50100) {
     const u = new URL(p.url)
     const host = u.hostname.replace(/^\[|\]$/g, '')
     if (!['127.0.0.1', 'localhost', '::1', '0.0.0.0'].includes(host)) return false
-    return Number(u.port || 80) === Number(port)
+    return Number(u.port || (u.protocol === 'https:' ? 443 : 80)) === Number(port)
   } catch { return false }
 }
 
@@ -133,11 +137,21 @@ export function egressRisk(e) {
   return ''
 }
 
-/** 通过 HTTP 代理建到 host:port 的 TLS 隧道（CONNECT） */
-export function tunnelViaProxy(proxyUrl, host, port, timeoutMs = 20000) {
+/** 通过 HTTP/HTTPS 代理建到 host:port 的 TLS 隧道（CONNECT；https:// 代理先完成外层 TLS 握手） */
+export function tunnelViaProxy(proxyUrl, host, port, timeoutMs = 20000, { proxyAuth = '', proxyTls = {}, targetTls = {} } = {}) {
   const p = new URL(proxyUrl)
+  const isHttpsProxy = p.protocol === 'https:'
+  const proxyPort = Number(p.port || (isHttpsProxy ? 443 : 80))
+  const auth = proxyAuth || ((p.username || p.password)
+    ? Buffer.from(`${decodeURIComponent(p.username)}:${decodeURIComponent(p.password)}`).toString('base64')
+    : '')
   return new Promise((resolve, reject) => {
-    const sock = netConnect({ host: p.hostname, port: Number(p.port || 80) })
+    const proxyServername = isIP(p.hostname) ? undefined : p.hostname
+    const targetServername = isIP(host) ? undefined : host
+    const sock = isHttpsProxy
+      ? tlsConnect({ host: p.hostname, port: proxyPort, ...(proxyServername ? { servername: proxyServername } : {}), ...proxyTls })
+      : netConnect({ host: p.hostname, port: proxyPort })
+    const readyEvent = isHttpsProxy ? 'secureConnect' : 'connect'
     let tls = null
     let done = false
     const fail = (e) => {
@@ -152,8 +166,14 @@ export function tunnelViaProxy(proxyUrl, host, port, timeoutMs = 20000) {
     timer.unref && timer.unref()
 
     sock.on('error', fail)
-    sock.on('connect', () => {
-      sock.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\nProxy-Connection: keep-alive\r\n\r\n`)
+    sock.once(readyEvent, () => {
+      const lines = [
+        `CONNECT ${host}:${port} HTTP/1.1`,
+        `Host: ${host}:${port}`,
+        'Proxy-Connection: keep-alive',
+      ]
+      if (auth) lines.push(`Proxy-Authorization: Basic ${auth}`)
+      sock.write(lines.join('\r\n') + '\r\n\r\n')
     })
     let buf = ''
     const onData = (chunk) => {
@@ -166,7 +186,7 @@ export function tunnelViaProxy(proxyUrl, host, port, timeoutMs = 20000) {
       if (code !== 200) { return fail(new Error('proxy-connect-' + (code || 'bad'))) }
       if (done) return
       // 计时器一直保驾到 TLS secureConnect 完成，避免节点抽风卡在 TLS 握手阶段永久挂起
-      tls = tlsConnect({ socket: sock, servername: host })
+      tls = tlsConnect({ socket: sock, ...(targetServername ? { servername: targetServername } : {}), ...targetTls })
       tls.on('error', fail)
       tls.once('secureConnect', () => {
         if (done) return

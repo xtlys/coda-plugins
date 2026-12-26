@@ -54,6 +54,7 @@ export function readOptions(settingsInput, env = process.env) {
 export function buildDivertConfig({ stateDir, settings, env = process.env } = {}) {
   if (typeof stateDir !== 'string' || !stateDir) throw new Error('缺少插件状态目录（CODA_PLUGIN_STATE）');
   const options = readOptions(settings, env);
+  const isGuard = options.mode === 'guard';
   return {
     stateDir,
     logDir: join(stateDir, 'logs'),
@@ -67,12 +68,12 @@ export function buildDivertConfig({ stateDir, settings, env = process.env } = {}
       frame: options.frame,
       normalizeFiction: false,
       attemptTimeoutMs: 90_000,
-      maxAttempts: 1,
+      maxAttempts: isGuard ? 3 : 1,
       probeGate: options.probeGate,
       probeRetry: 1,
       probeWaitMs: 15_000,
       proxy: options.proxy,
-      escalate: false,
+      escalate: isGuard,
       brandInSystem: false,
       maxHistoryTurns: 0,
       modelMap: {},
