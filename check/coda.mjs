@@ -69,7 +69,7 @@ export const OPEN_LIMIT = 60_000;
 // (`dependencies`, by ID), and CODA_ARBITER only for an instance's own backend, which the checker is not. What a process
 // inherits is cleared of them first: it never takes another plugin's for its own.
 export const PLUGIN_VARIABLES = ['CODA_NODE', 'CODA_ARBITER', 'CODA_PLUGIN_PATH', 'CODA_PLUGIN_STATE', 'CODA_PLUGIN_SETTINGS', 'CODA_PLUGIN_EXTENSIONS',
-  'CODA_PLUGIN_DEPENDENCIES'];
+  'CODA_PLUGIN_DEPENDENCIES', 'CODA_TOOLS'];
 export const pluginEnv = ({ pluginDir, stateDir, settings = {}, dependencies = {} }) => ({ CODA_NODE: process.execPath, CODA_PLUGIN_PATH: pluginDir,
   CODA_PLUGIN_STATE: stateDir, CODA_PLUGIN_SETTINGS: JSON.stringify(settings),
   ...(Object.keys(dependencies).length ? { CODA_PLUGIN_DEPENDENCIES: JSON.stringify(dependencies) } : {}) });
@@ -88,9 +88,12 @@ export const PANEL_ID = /^[a-z][a-z0-9-]{0,63}$/;
 export const POINT = /^[a-z][a-z0-9-]{0,39}$/;
 export const SETTING_KEY = /^[a-z][a-z0-9-]*(\.[a-z][A-Za-z0-9]*)+$/;
 export const CAPABILITY = /^[a-z][a-z0-9-]{0,63}$/;
-// Skills supplement the pinned contract below: checked against Coda's 2026-11 plugin-rules.mjs.
+// Skills, processes, tools and agentTools supplement the pinned contract below: checked against live Coda plugin schemas.
 export const CONTRIBUTES = ['configuration', 'capabilities', 'instructions', 'skills', 'panels', 'agents', 'extensionPoints', 'extensions', 'groups', 'commands', 'services',
-  'setup'];
+  'setup', 'processes', 'tools', 'agentTools'];
+export const PROCESS_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+export const TOOL_NAME = /^[a-z][a-z0-9-]{0,63}$/;
+export const TOOL_ENV_NAME = /^(?!CODA_)[A-Za-z_][A-Za-z0-9_]*$/;
 // The bundled services a plugin turns on (`contributes.services`, docs/supervisor.md「独立服务进程」): their IDs.
 export const SERVICE = /^[a-z][a-z0-9-]{0,63}$/;
 // A command a plugin puts on every session's and step's PATH (`contributes.commands`): its name, as a shell finds it, which

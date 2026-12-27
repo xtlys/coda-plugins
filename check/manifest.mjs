@@ -9,7 +9,7 @@ import { basename, isAbsolute, join, normalize, relative, sep } from 'node:path'
 import { inflateSync } from 'node:zlib';
 import { AGENT_ID, AGENT_LIMITS, BUILTIN_AGENTS, BUILTIN_COMMANDS, BUILTIN_GROUPS, BUILTIN_HERE, BUILTIN_PLUGINS, BUILTIN_REPOSITORY, CAPABILITY,
   CODA_COMMANDS, COMMAND, COMMAND_LIMIT, CONTRIBUTES, DEPTH, ICON_LIMIT, INSTRUCTIONS_LIMIT, NPM, NPM_LOCK, PANEL_ID, PANEL_LIMITS, PLUGIN_ID, POINT,
-  SEGMENT, SERVICE, SETTING_KEY, SETUP_KEYS, SIZE_LIMIT } from './coda.mjs';
+  PROCESS_NAME, SEGMENT, SERVICE, SETTING_KEY, SETUP_KEYS, SIZE_LIMIT, TOOL_ENV_NAME, TOOL_NAME } from './coda.mjs';
 
 class Invalid extends Error {}
 const check = (condition, message) => { if (!condition) throw new Invalid(message); };
@@ -145,13 +145,18 @@ function agent(raw, where, dir) {
   check(raw.icon.template === undefined || typeof raw.icon.template === 'boolean', `${at} 的 icon.template 须为开或关`);
   const modes = raw.modes ?? {};
   object(modes, `${at} 的 modes`);
-  keys(modes, ['title', 'unset', 'note', 'auto', 'full'], `${at} 的 modes`);
+  keys(modes, ['title', 'unset', 'note', 'manual', 'auto', 'full', 'safe', 'default'], `${at} 的 modes`);
   check(raw.configFiles === undefined || (Array.isArray(raw.configFiles) && raw.configFiles.length <= L.configFiles), `${at} 的 configFiles 须为至多 ${L.configFiles} 项的数组`);
   line(raw.displayName, L.displayName, `${at} 的 displayName`);
   const icons = [icon(dir, raw.icon.light, `${at} 的 icon.light`), ...(raw.icon.dark !== undefined ? [icon(dir, raw.icon.dark, `${at} 的 icon.dark`)] : [])];
   line(raw.command, L.command, `${at} 的 command`);
-  for (const [key, max] of [['title', L.modeTitle], ['unset', L.modeUnset], ['note', L.modeNote], ['auto', L.modeId], ['full', L.modeId]])
+  for (const [key, max] of [['title', L.modeTitle], ['unset', L.modeUnset], ['note', L.modeNote], ['manual', L.modeId], ['auto', L.modeId], ['full', L.modeId]])
     if (modes[key] !== undefined) line(modes[key], max, `${at} 的 modes.${key}`);
+  if (modes.safe !== undefined) {
+    check(Array.isArray(modes.safe), `${at} 的 modes.safe 须为模式名数组`);
+    modes.safe.forEach((value, i) => line(value, L.modeId, `${at} 的 modes.safe[${i}]`));
+  }
+  if (modes.default !== undefined && modes.default !== null) line(modes.default, L.modeId, `${at} 的 modes.default`);
   if (raw.skillsDir !== undefined) inside(raw.skillsDir, `${at} 的 skillsDir`, { segments: 3 });
   (raw.configFiles ?? []).forEach((file, i) => line(file, L.path, `${at} 的 configFiles[${i}]`));
   if (raw.setupHint !== undefined) line(raw.setupHint, L.setupHint, `${at} 的 setupHint`);
@@ -341,6 +346,58 @@ export function checkManifest(dir, say) {
     keys(contributes.setup, SETUP_KEYS, 'contributes.setup');
     return text(contributes.setup.command, PANEL_LIMITS.command, 'contributes.setup 的 command');
   }, command => command ? `设置动作（contributes.setup）：一行命令；检查不运行它（可能装软件）` : null);
+  part('manifest.processes', () => {
+    const processes = contributes.processes ?? [];
+    check(Array.isArray(processes) && processes.every(p => typeof p === 'string' && PROCESS_NAME.test(p)) && new Set(processes).size === processes.length,
+      'contributes.processes 须为进程名（小写字母、数字和「-」，以字母开头，至多 40 个字符）的数组，不重复');
+    return processes;
+  }, processes => processes.length ? `托管进程 ${processes.join('、')}` : null);
+  const tools = part('manifest.tools', () => {
+    if (contributes.tools === undefined) return {};
+    object(contributes.tools, 'contributes.tools');
+    const entries = Object.entries(contributes.tools);
+    check(entries.length <= 20, 'contributes.tools 至多声明 20 个外部程序');
+    for (const [toolName, spec] of entries) {
+      const where = `contributes.tools.${toolName}`;
+      check(TOOL_NAME.test(toolName), `${where} 的工具名只能用小写字母、数字和「-」，以字母开头，至多 64 个字符`);
+      object(spec, where);
+      keys(spec, ['find', 'minimum', 'recommended', 'version', 'versionEnv', 'install', 'setting', 'hint'], where);
+      check(Array.isArray(spec.find) && spec.find.length >= 1 && spec.find.length <= 20, `${where}.find 须为 1–20 项候选数组`);
+      spec.find.forEach((candidate, i) => {
+        line(candidate, AGENT_LIMITS.path, `${where}.find[${i}]`);
+        check(/^(?:(?:\/|~\/|\$\{CODA_PLUGIN_STATE\}\/)[^\0\n]*|(?!\.\.?$)[^/\s\0]+)$/.test(candidate),
+          `${where}.find[${i}] 须为 /、~/、\${CODA_PLUGIN_STATE}/ 开头的路径或命令名`);
+      });
+      if (spec.minimum !== undefined) {
+        check(typeof spec.minimum === 'string' && /^\d+(\.\d+)*$/.test(spec.minimum) && spec.minimum.length <= 100, `${where}.minimum 须为数字加点版本号`);
+        check(spec.version !== undefined, `${where}：写了 minimum 就要写 version`);
+      }
+      if (spec.recommended !== undefined) {
+        check(typeof spec.recommended === 'string' && /^\d+(\.\d+)*$/.test(spec.recommended) && spec.recommended.length <= 100, `${where}.recommended 须为数字加点版本号`);
+        check(spec.version !== undefined && spec.install !== undefined, `${where}：写了 recommended 就要写 version 和 install`);
+      }
+      if (spec.version !== undefined) {
+        check(Array.isArray(spec.version) && spec.version.length <= 10, `${where}.version 须为至多 10 项的参数数组`);
+        spec.version.forEach((arg, i) => check(typeof arg === 'string' && arg.length <= 200 && !arg.includes('\0'), `${where}.version[${i}] 须为不超过 200 字的文本`));
+      }
+      if (spec.versionEnv !== undefined) {
+        check(spec.version !== undefined, `${where}：写了 versionEnv 就要写 version`);
+        object(spec.versionEnv, `${where}.versionEnv`);
+        const vars = Object.entries(spec.versionEnv);
+        check(vars.length <= 10, `${where}.versionEnv 至多 10 个环境变量`);
+        for (const [k, v] of vars) {
+          check(k.length <= 100 && TOOL_ENV_NAME.test(k), `${where}.versionEnv 的变量名无效（不能以 CODA_ 开头）：${k}`);
+          check(typeof v === 'string' && v.length <= 1000 && !v.includes('\0'), `${where}.versionEnv.${k} 须为不超过 1000 字的文本`);
+        }
+      }
+      if (spec.install !== undefined) line(spec.install, COMMAND_LIMIT, `${where}.install`);
+      if (spec.setting !== undefined) {
+        check(typeof spec.setting === 'string' && settings[spec.setting]?.type === 'string', `${where}.setting 须指向本插件声明的文本设置`);
+      }
+      if (spec.hint !== undefined) line(spec.hint, 200, `${where}.hint`);
+    }
+    return contributes.tools;
+  }, declared => Object.keys(declared).length ? `外部程序 ${Object.keys(declared).join('、')}` : null) ?? {};
   for (const g of groups) { const problem = taken('组', g.name, BUILTIN_GROUPS); if (problem) say.fail('manifest.claims', problem); }
   for (const c of commands) { const problem = taken('命令', c.name, BUILTIN_COMMANDS); if (problem) say.fail('manifest.claims', problem); }
 
@@ -374,6 +431,21 @@ export function checkManifest(dir, say) {
       }
     });
   }
+
+  part('manifest.agentTools', () => {
+    if (contributes.agentTools === undefined) return {};
+    object(contributes.agentTools, 'contributes.agentTools');
+    const agentIds = new Set(agents.map(a => a.id));
+    const toolNames = new Set(Object.keys(tools));
+    for (const [agentId, list] of Object.entries(contributes.agentTools)) {
+      const where = `contributes.agentTools.${agentId}`;
+      check(agentIds.has(agentId), `${where}：${agentId} 不在本插件 contributes.agents 中`);
+      check(Array.isArray(list) && list.length >= 1 && list.length <= 20 && new Set(list).size === list.length,
+        `${where} 须为 1–20 项不重复的工具名数组`);
+      for (const toolName of list) check(typeof toolName === 'string' && toolNames.has(toolName), `${where}：${toolName} 不在本插件 contributes.tools 中`);
+    }
+    return contributes.agentTools;
+  }, declared => Object.keys(declared).length ? `Agent 外部程序映射 ${Object.keys(declared).join('、')}` : null);
 
   // Where the plugins it depends on are, as its processes are told (CODA_PLUGIN_DEPENDENCIES): here a directory beside it
   // that is that plugin, as one of the same commit Coda would install with it.
