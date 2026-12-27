@@ -1,8 +1,8 @@
 {
-  "name": "agy-armo",
+  "name": "agy-armor",
   "displayName": "Antigravity Armor",
-  "description": "依赖原 Antigravity 插件，隔离运行补丁版 agy 副本与内置本地改道代理，保持原版 agy 干净且共享登录与目录。",
-  "version": "1.0.0",
+  "description": "依赖原 Antigravity 插件，隔离运行补丁版 agy 副本与内置本地改道代理，支持命令行与夜曲跨机借用。",
+  "version": "1.1.0",
   "type": "module",
   "categories": [
     "Agent"
@@ -17,9 +17,28 @@
   "extensionDependencies": [
     "antigravity"
   ],
+  "uses": {
+    "coda/agent@1": [
+      "read"
+    ]
+  },
+  "optionalUses": {
+    "coda/resource@1": [
+      "read"
+    ],
+    "friends/agent-bridge@1": [
+      "execution-grant"
+    ]
+  },
   "contributes": {
     "processes": [
       "divert"
+    ],
+    "commands": [
+      {
+        "name": "agy-armor",
+        "command": "exec \"$CODA_NODE\" \"$CODA_PLUGIN_PATH/scripts/cli.mjs\""
+      }
     ],
     "tools": {
       "agy": {
@@ -37,14 +56,97 @@
       }
     },
     "agentTools": {
-      "agy-armo": [
+      "agy-armor": [
         "agy"
       ]
     },
+    "protocols": [
+      {
+        "name": "agy-armor/friend-runtime@1",
+        "title": "Antigravity Armor 好友借用运行时",
+        "spec": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "status": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "operations": {
+          "forget-isolated": {
+            "input": {
+              "type": "object",
+              "properties": {
+                "runtime": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+                },
+                "participant": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+                },
+                "peer": {
+                  "type": "object",
+                  "properties": {
+                    "machine": {
+                      "type": "string",
+                      "pattern": "^ed25519:[0-9a-f]{64}$"
+                    },
+                    "rootAuthor": {
+                      "type": "string",
+                      "pattern": "^ed25519:[0-9a-f]{64}$"
+                    }
+                  },
+                  "required": [
+                    "machine"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "runtime",
+                "participant",
+                "peer"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "additionalProperties": false
+            }
+          }
+        },
+        "permissions": {
+          "session": {
+            "title": "清理受限的 Antigravity Armor 好友借用会话",
+            "read": true,
+            "operations": [
+              "forget-isolated"
+            ]
+          }
+        }
+      }
+    ],
+    "friendStreams": [
+      {
+        "kind": "coda/agent-runtime@1",
+        "streams": [
+          "runtime-out",
+          "runtime-in",
+          "runtime-result"
+        ]
+      }
+    ],
+    "protocolImplementations": [
+      "agy-armor/friend-runtime@1",
+      "coda/agent-runtime@1"
+    ],
     "configuration": {
       "title": "Antigravity Armor",
       "properties": {
-        "agy-armo.port": {
+        "agy-armor.port": {
           "title": "本地代理端口",
           "description": "内置 divert 本地改道代理监听的 127.0.0.1 端口（默认 50101，避免与外部 50100 冲突）。",
           "type": "integer",
@@ -53,7 +155,7 @@
           "default": 50101,
           "order": 1
         },
-        "agy-armo.mode": {
+        "agy-armor.mode": {
           "title": "代理模式",
           "description": "inject：流式出站整形与帧注入（默认）；guard：仅遇拒重试；passthrough：原样透传。",
           "type": "string",
@@ -65,7 +167,7 @@
           "default": "inject",
           "order": 2
         },
-        "agy-armo.frame": {
+        "agy-armor.frame": {
           "title": "注入帧风格",
           "description": "出站系统指令注入帧（默认 home；auto 按模型和意图自动路由）。",
           "type": "string",
@@ -82,21 +184,21 @@
           "default": "home",
           "order": 3
         },
-        "agy-armo.banner": {
+        "agy-armor.banner": {
           "title": "首轮开场白标记",
           "description": "在第一轮响应流最前面注入装甲标识，便于确认流量确实经过本地代理。",
           "type": "boolean",
           "default": true,
           "order": 4
         },
-        "agy-armo.probeGate": {
+        "agy-armor.probeGate": {
           "title": "首包门卫重试",
           "description": "开启后缓冲首段可见正文以检测拒答/云过滤并自动升档重试（默认关闭以保持零首字延迟）。",
           "type": "boolean",
           "default": false,
           "order": 5
         },
-        "agy-armo.proxy": {
+        "agy-armor.proxy": {
           "title": "上游出口代理",
           "description": "可选 HTTP(S) 代理地址（如 http://127.0.0.1:7890）；留空时自动探测环境变量或系统代理。",
           "type": "string",
@@ -107,13 +209,16 @@
     },
     "agents": [
       {
-        "id": "agy-armo",
+        "id": "agy-armor",
         "displayName": "Antigravity Armor",
         "icon": {
-          "light": "icons/agy-armo.pdf",
+          "light": "icons/agy-armor.pdf",
           "template": true
         },
         "command": "exec \"$CODA_NODE\" \"$CODA_PLUGIN_PATH/agent/entry.mjs\"",
+        "isolated": {
+          "command": "exec \"$CODA_NODE\" \"$CODA_PLUGIN_PATH/agent/isolated-entry.mjs\""
+        },
         "modes": {
           "title": "工作模式",
           "unset": "Agent 默认",

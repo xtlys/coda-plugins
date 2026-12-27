@@ -48,7 +48,7 @@ export async function startEphemeralDivert(cfg) {
  * 优先复用插件托管（或目标端口已运行）的 divert 代理；若未就绪则回退到本进程临时环回端口（127.0.0.1:0），
  * 避免与其它会话抢端口，且随入口进程退出自动释放。
  */
-export async function ensureProxy({ cfg, waitMs = 1500, warn = msg => process.stderr.write(`agy-armo: ${msg}\n`) } = {}) {
+export async function ensureProxy({ cfg, waitMs = 1500, warn = msg => process.stderr.write(`agy-armor: ${msg}\n`) } = {}) {
   const configuredPort = cfg.divert.port;
   if (configuredPort > 0 && await waitAlive(configuredPort, { waitMs })) {
     return {

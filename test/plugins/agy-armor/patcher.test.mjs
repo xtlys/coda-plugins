@@ -3,13 +3,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, ut
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { PROFILES_DIR } from '../../../plugins/agy-armo/lib/config.mjs';
-import { ensurePatchedBinary, pickProfile, resolveSourceAgy } from '../../../plugins/agy-armo/lib/patcher.mjs';
-import { OWN_MARKER_DEFAULT, verifyBinary } from '../../../plugins/agy-armo/vendor/agarmor/host/verify.mjs';
+import { PROFILES_DIR } from '../../../plugins/agy-armor/lib/config.mjs';
+import { ensurePatchedBinary, pickProfile, resolveSourceAgy } from '../../../plugins/agy-armor/lib/patcher.mjs';
+import { OWN_MARKER_DEFAULT, verifyBinary } from '../../../plugins/agy-armor/vendor/agarmor/host/verify.mjs';
 import { buildSyntheticPayload, writeSyntheticAgy } from './fixture.mjs';
 
 function sandbox(t) {
-  const root = mkdtempSync(join(tmpdir(), 'coda-agy-armo-patcher-'));
+  const root = mkdtempSync(join(tmpdir(), 'coda-agy-armor-patcher-'));
   const stateDir = join(root, 'state');
   const source = join(root, 'agy');
   mkdirSync(stateDir, { recursive: true });
@@ -135,7 +135,7 @@ test('ensurePatchedBinary accepts an already-armored clean source and rejects fi
   const { root, stateDir, source } = sandbox(t);
   writeFileSync(source, '#!/bin/sh\necho 9.9.9\n', { mode: 0o755 });
   await assert.rejects(() => ensurePatchedBinary({ source, stateDir }), /锚点覆盖不足/);
-  assert.equal(existsSync(join(stateDir, 'bin', 'agy-armo')), false);
+  assert.equal(existsSync(join(stateDir, 'bin', 'agy-armor')), false);
 
   // Produce a clean armored source, then feed it into a fresh stateDir.
   const firstState = join(root, 'first-state');

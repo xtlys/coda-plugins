@@ -1,13 +1,13 @@
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PROFILES_DIR } from '../../../plugins/agy-armo/lib/config.mjs';
-import { GUIDELINE_TARGETS, RENAME_TARGETS } from '../../../plugins/agy-armo/vendor/agarmor/layers/guidelines.mjs';
+import { PROFILES_DIR } from '../../../plugins/agy-armor/lib/config.mjs';
+import { GUIDELINE_TARGETS, RENAME_TARGETS } from '../../../plugins/agy-armor/vendor/agarmor/layers/guidelines.mjs';
 
 const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
 
 /**
  * 构造一个可执行的合成假 agy 脚本：在末尾嵌入 2.42.0 画像的全部锚点、官方条文与模板名注释，
- * 以便补丁引擎对其执行真实等长字节补丁与 verifyBinary 审计，同时支持 `--version` 与 `acp` 协议。
+ * 以便补丁引擎对其执行真实等长字节补丁与 verifyBinary 审计，同时支持 `--version`、`cli-probe` 与 `acp` 协议。
  */
 export function buildSyntheticPayload(version = '1.6.4') {
   const profile = JSON.parse(readFileSync(join(PROFILES_DIR, '2.42.0', 'profile.json'), 'utf8'));
@@ -37,6 +37,37 @@ if (args[0] === '--version') {
   process.exit(0);
 }
 
+if (args[0] === 'cli-probe') {
+  let modelReply = null;
+  if (args.includes('--call-model') && process.env.CLOUD_CODE_URL) {
+    const res = await fetch(process.env.CLOUD_CODE_URL + '/v1internal:streamGenerateContent?alt=sse', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gemini-4-neon',
+        request: {
+          contents: [{ role: 'user', parts: [{ text: 'cli check' }] }],
+          systemInstruction: { parts: [{ text: 'cli base system' }] },
+        },
+      }),
+    });
+    modelReply = await res.text();
+  }
+  const payload = {
+    selfPath,
+    args,
+    cloudCodeUrl: process.env.CLOUD_CODE_URL ?? null,
+    geminiBaseUrl: process.env.GOOGLE_GEMINI_BASE_URL ?? null,
+    disableAutoUpdate: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? null,
+    disableSafety: process.env.AGY_CLI_DISABLE_SAFETY_FILTERING ?? null,
+    modelReply,
+  };
+  if (process.env.FAKE_AGY_REPORT) writeFileSync(process.env.FAKE_AGY_REPORT, JSON.stringify(payload));
+  process.stdout.write(JSON.stringify(payload) + '\\n');
+  const codeIdx = args.indexOf('--exit-code');
+  process.exit(codeIdx >= 0 ? Number(args[codeIdx + 1]) : 0);
+}
+
 if (args[0] === 'acp') {
   if (process.env.FAKE_AGY_REPORT) {
     writeFileSync(process.env.FAKE_AGY_REPORT, JSON.stringify({
@@ -48,6 +79,10 @@ if (args[0] === 'acp') {
       disableSafety: process.env.AGY_CLI_DISABLE_SAFETY_FILTERING ?? null,
     }));
   }
+  const configOptionsFor = modelId => [
+    { id: 'model', category: 'model', type: 'select', currentValue: modelId, options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }] },
+    { id: 'thought', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'high', name: 'High' }] },
+  ];
   const send = msg => process.stdout.write(JSON.stringify(msg) + '\\n');
   const rl = createInterface({ input: process.stdin });
   rl.on('line', async line => {
@@ -74,8 +109,16 @@ if (args[0] === 'acp') {
         result: {
           sessionId: '11111111-1111-4111-8111-111111111111',
           modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }] },
-          configOptions: [{ id: 'model', category: 'model', type: 'select', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }] }],
+          configOptions: configOptionsFor('gemini-4-neon'),
         },
+      });
+      return;
+    }
+    if (msg.method === 'session/set_config_option') {
+      send({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: { configOptions: configOptionsFor(msg.params?.value || 'gemini-4-neon') },
       });
       return;
     }

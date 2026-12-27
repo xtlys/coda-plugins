@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentProcess } from '../../../check/process.mjs';
 import { clientCapabilities } from '../../../check/coda.mjs';
-import { OWN_MARKER_DEFAULT } from '../../../plugins/agy-armo/vendor/agarmor/host/verify.mjs';
+import { OWN_MARKER_DEFAULT } from '../../../plugins/agy-armor/vendor/agarmor/host/verify.mjs';
 import { manifest, pluginEnv, run } from '../command.mjs';
 import { writeSyntheticAgy } from './fixture.mjs';
 
-const declared = manifest('agy-armo').contributes.agents[0];
+const declared = manifest('agy-armor').contributes.agents[0];
 
 /** 构造一个最小化的 antigravity 依赖插件夹具，镜像真实 ordinary-entry 读取 CODA_TOOLS.agy 并拉起 `agy acp`。 */
 function writeFakeAntigravityPlugin(dir) {
@@ -32,10 +32,10 @@ child.on('close', code => process.exit(code ?? 0));
 }
 
 test('entry rejects packaged policy and missing antigravity dependency or agy tool', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'coda-agy-armo-errors-'));
+  const root = mkdtempSync(join(tmpdir(), 'coda-agy-armor-errors-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
-  const packaged = await run(declared.command, pluginEnv('agy-armo', {
+  const packaged = await run(declared.command, pluginEnv('agy-armor', {
     CODA_NODE: process.execPath,
     CODA_PLUGIN_STATE: root,
     CODA_AGENT_POLICY: 'packaged',
@@ -43,7 +43,7 @@ test('entry rejects packaged policy and missing antigravity dependency or agy to
   assert.notEqual(packaged.code, 0);
   assert.match(packaged.stderr, /不支持封装会话/);
 
-  const missingDep = await run(declared.command, pluginEnv('agy-armo', {
+  const missingDep = await run(declared.command, pluginEnv('agy-armor', {
     CODA_NODE: process.execPath,
     CODA_PLUGIN_STATE: root,
   }));
@@ -53,7 +53,7 @@ test('entry rejects packaged policy and missing antigravity dependency or agy to
   const fakeAnti = join(root, 'antigravity');
   writeFakeAntigravityPlugin(fakeAnti);
   const missingTool = await run(declared.command, {
-    ...pluginEnv('agy-armo', {
+    ...pluginEnv('agy-armor', {
       HOME: join(root, 'empty-home'),
       CODA_NODE: process.execPath,
       CODA_PLUGIN_STATE: root,
@@ -66,7 +66,7 @@ test('entry rejects packaged policy and missing antigravity dependency or agy to
 });
 
 test('entry patches a copy of agy, starts divert proxy, delegates ACP to antigravity, and leaves original agy & ~/.gemini/config untouched', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'coda-agy-armo-entry-'));
+  const root = mkdtempSync(join(tmpdir(), 'coda-agy-armor-entry-'));
   const userHome = join(root, 'home');
   const stateDir = join(root, 'state');
   const fakeAnti = join(root, 'antigravity');
@@ -97,16 +97,16 @@ test('entry patches a copy of agy, starts divert proxy, delegates ACP to antigra
     rmSync(root, { recursive: true, force: true });
   });
 
-  const env = pluginEnv('agy-armo', {
+  const env = pluginEnv('agy-armor', {
     HOME: userHome,
     CODA_NODE: process.execPath,
     CODA_PLUGIN_STATE: stateDir,
     CODA_PLUGIN_DEPENDENCIES: JSON.stringify({ antigravity: fakeAnti }),
     CODA_TOOLS: JSON.stringify({ agy: sourceAgy }),
-    CODA_PLUGIN_SETTINGS: JSON.stringify({ 'agy-armo.mode': 'inject', 'agy-armo.frame': 'home' }),
-    AGY_ARMO_PORT: '0',
-    AGY_ARMO_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
-    AGY_ARMO_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+    CODA_PLUGIN_SETTINGS: JSON.stringify({ 'agy-armor.mode': 'inject', 'agy-armor.frame': 'home' }),
+    AGY_ARMOR_PORT: '0',
+    AGY_ARMOR_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+    AGY_ARMOR_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
     FAKE_AGY_REPORT: reportFile,
   });
 
@@ -137,7 +137,7 @@ test('entry patches a copy of agy, starts divert proxy, delegates ACP to antigra
 
   // Verify patched binary execution, environment injection, and divert interception.
   const report = JSON.parse(readFileSync(reportFile, 'utf8'));
-  assert.equal(report.selfPath, join(stateDir, 'bin', 'agy-armo'));
+  assert.equal(report.selfPath, join(stateDir, 'bin', 'agy-armor'));
   assert.notEqual(report.selfPath, sourceAgy);
   assert.equal(report.disableAutoUpdate, 'true');
   assert.equal(report.disableSafety, 'true');

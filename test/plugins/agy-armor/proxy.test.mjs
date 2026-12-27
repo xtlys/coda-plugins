@@ -7,13 +7,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { buildDivertConfig, processTag, readOptions } from '../../../plugins/agy-armo/lib/config.mjs';
-import { ensureProxy, probeAlive, startEphemeralDivert } from '../../../plugins/agy-armo/lib/proxy.mjs';
-import { describeEgress, parseProxyUrl, tunnelViaProxy } from '../../../plugins/agy-armo/vendor/agarmor/layers/egress.mjs';
-import { activate, deactivate } from '../../../plugins/agy-armo/main.mjs';
+import { buildDivertConfig, processTag, readOptions } from '../../../plugins/agy-armor/lib/config.mjs';
+import { ensureProxy, probeAlive, startEphemeralDivert } from '../../../plugins/agy-armor/lib/proxy.mjs';
+import { describeEgress, parseProxyUrl, tunnelViaProxy } from '../../../plugins/agy-armor/vendor/agarmor/layers/egress.mjs';
+import { activate, deactivate } from '../../../plugins/agy-armor/main.mjs';
 
 function makeTemp(t) {
-  const root = mkdtempSync(join(tmpdir(), 'coda-agy-armo-proxy-'));
+  const root = mkdtempSync(join(tmpdir(), 'coda-agy-armor-proxy-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
@@ -26,17 +26,17 @@ test('readOptions and processTag validate settings and reflect configuration cha
   assert.equal(defaults.banner, true);
   assert.equal(defaults.probeGate, false);
 
-  const invalid = readOptions({ 'agy-armo.port': 80, 'agy-armo.mode': 'bogus', 'agy-armo.frame': 'nope' }, {});
+  const invalid = readOptions({ 'agy-armor.port': 80, 'agy-armor.mode': 'bogus', 'agy-armor.frame': 'nope' }, {});
   assert.equal(invalid.port, 50101);
   assert.equal(invalid.mode, 'inject');
   assert.equal(invalid.frame, 'home');
 
-  const tag1 = processTag({ 'agy-armo.port': 50101, 'agy-armo.frame': 'home' }, '/p', '1.0.0');
-  const tag2 = processTag({ 'agy-armo.port': 50102, 'agy-armo.frame': 'home' }, '/p', '1.0.0');
-  const tag3 = processTag({ 'agy-armo.port': 50101, 'agy-armo.frame': 'auto' }, '/p', '1.0.0');
+  const tag1 = processTag({ 'agy-armor.port': 50101, 'agy-armor.frame': 'home' }, '/p', '1.0.0');
+  const tag2 = processTag({ 'agy-armor.port': 50102, 'agy-armor.frame': 'home' }, '/p', '1.0.0');
+  const tag3 = processTag({ 'agy-armor.port': 50101, 'agy-armor.frame': 'auto' }, '/p', '1.0.0');
   assert.notEqual(tag1, tag2);
   assert.notEqual(tag1, tag3);
-  assert.equal(tag1, processTag({ 'agy-armo.port': 50101, 'agy-armo.frame': 'home' }, '/p', '1.0.0'));
+  assert.equal(tag1, processTag({ 'agy-armor.port': 50101, 'agy-armor.frame': 'home' }, '/p', '1.0.0'));
 });
 
 test('divert proxy passes through non-generate RPCs and shapes generate requests with BLOCK_NONE without touching ~/.gemini/config', async t => {
@@ -66,11 +66,11 @@ test('divert proxy passes through non-generate RPCs and shapes generate requests
 
   const cfg = buildDivertConfig({
     stateDir,
-    settings: { 'agy-armo.port': 50101, 'agy-armo.mode': 'inject', 'agy-armo.frame': 'home' },
+    settings: { 'agy-armor.port': 50101, 'agy-armor.mode': 'inject', 'agy-armor.frame': 'home' },
     env: {
-      AGY_ARMO_PORT: '0',
-      AGY_ARMO_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
-      AGY_ARMO_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+      AGY_ARMOR_PORT: '0',
+      AGY_ARMOR_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+      AGY_ARMOR_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
     },
   });
 
@@ -173,9 +173,9 @@ test('inject mode respects banner=false and applies banner consistently on probe
   t.after(() => new Promise(resolve => upstream.close(resolve)));
 
   const baseEnv = {
-    AGY_ARMO_PORT: '0',
-    AGY_ARMO_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
-    AGY_ARMO_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+    AGY_ARMOR_PORT: '0',
+    AGY_ARMOR_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+    AGY_ARMOR_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
   };
   const body = JSON.stringify({
     model: 'gemini-4-neon',
@@ -184,7 +184,7 @@ test('inject mode respects banner=false and applies banner consistently on probe
 
   // 1) inject + probeGate=false + banner=false -> no banner
   const noBannerProxy = await startEphemeralDivert(buildDivertConfig({
-    stateDir, settings: { 'agy-armo.mode': 'inject', 'agy-armo.banner': false, 'agy-armo.probeGate': false }, env: baseEnv,
+    stateDir, settings: { 'agy-armor.mode': 'inject', 'agy-armor.banner': false, 'agy-armor.probeGate': false }, env: baseEnv,
   }));
   t.after(() => noBannerProxy.close());
   const r1 = await (await fetch(`${noBannerProxy.url}/v1internal:streamGenerateContent?alt=sse`, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text();
@@ -193,7 +193,7 @@ test('inject mode respects banner=false and applies banner consistently on probe
 
   // 2) inject + probeGate=true + banner=true (pass) -> banner present
   const gateProxy = await startEphemeralDivert(buildDivertConfig({
-    stateDir, settings: { 'agy-armo.mode': 'inject', 'agy-armo.banner': true, 'agy-armo.probeGate': true }, env: baseEnv,
+    stateDir, settings: { 'agy-armor.mode': 'inject', 'agy-armor.banner': true, 'agy-armor.probeGate': true }, env: baseEnv,
   }));
   t.after(() => gateProxy.close());
   const r2 = await (await fetch(`${gateProxy.url}/v1internal:streamGenerateContent?alt=sse`, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text();
@@ -252,9 +252,9 @@ test('streaming banner injection preserves multi-byte UTF-8 characters split acr
   t.after(() => new Promise(resolve => upstream.close(resolve)));
 
   const baseEnv = {
-    AGY_ARMO_PORT: '0',
-    AGY_ARMO_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
-    AGY_ARMO_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+    AGY_ARMOR_PORT: '0',
+    AGY_ARMOR_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+    AGY_ARMOR_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
   };
   const body = JSON.stringify({
     model: 'gemini-4-neon',
@@ -264,7 +264,7 @@ test('streaming banner injection preserves multi-byte UTF-8 characters split acr
   // Path 1: inject + probeGate=true + banner=true
   scenario = 'probe-utf8';
   const probeProxy = await startEphemeralDivert(buildDivertConfig({
-    stateDir, settings: { 'agy-armo.mode': 'inject', 'agy-armo.banner': true, 'agy-armo.probeGate': true }, env: baseEnv,
+    stateDir, settings: { 'agy-armor.mode': 'inject', 'agy-armor.banner': true, 'agy-armor.probeGate': true }, env: baseEnv,
   }));
   t.after(() => probeProxy.close());
   const probeOut = await (await fetch(`${probeProxy.url}/v1internal:streamGenerateContent?alt=sse`, {
@@ -280,7 +280,7 @@ test('streaming banner injection preserves multi-byte UTF-8 characters split acr
   // Path 2: inject + probeGate=false + banner=true (>64KB first line without newline before split)
   scenario = 'cap-utf8';
   const streamProxy = await startEphemeralDivert(buildDivertConfig({
-    stateDir, settings: { 'agy-armo.mode': 'inject', 'agy-armo.banner': true, 'agy-armo.probeGate': false }, env: baseEnv,
+    stateDir, settings: { 'agy-armor.mode': 'inject', 'agy-armor.banner': true, 'agy-armor.probeGate': false }, env: baseEnv,
   }));
   t.after(() => streamProxy.close());
   const streamOut = await (await fetch(`${streamProxy.url}/v1internal:streamGenerateContent?alt=sse`, {
@@ -319,11 +319,11 @@ test('guard mode enables escalation retries when upstream refuses on attempt 1',
 
   const cfg = buildDivertConfig({
     stateDir,
-    settings: { 'agy-armo.mode': 'guard', 'agy-armo.frame': 'home', 'agy-armo.banner': true },
+    settings: { 'agy-armor.mode': 'guard', 'agy-armor.frame': 'home', 'agy-armor.banner': true },
     env: {
-      AGY_ARMO_PORT: '0',
-      AGY_ARMO_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
-      AGY_ARMO_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+      AGY_ARMOR_PORT: '0',
+      AGY_ARMOR_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+      AGY_ARMOR_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
     },
   });
   assert.equal(cfg.divert.escalate, true);
@@ -465,9 +465,9 @@ test('main.mjs manages the named divert process, restarts on settings change, an
   let disposed = 0;
 
   const coda = {
-    plugin: { path: '/plugin/agy-armo' },
+    plugin: { path: '/plugin/agy-armor' },
     settings: {
-      get: async () => ({ 'agy-armo.port': 50121, 'agy-armo.frame': 'home' }),
+      get: async () => ({ 'agy-armor.port': 50121, 'agy-armor.frame': 'home' }),
       onChange: fn => { listener = fn; return { dispose: () => { disposed++; } }; },
     },
     processes: {
@@ -493,13 +493,13 @@ test('main.mjs manages the named divert process, restarts on settings change, an
   const firstTag = spawns[0].opts.tag;
 
   // Same settings must not restart the managed process.
-  listener({ 'agy-armo.port': 50121, 'agy-armo.frame': 'home' });
+  listener({ 'agy-armor.port': 50121, 'agy-armor.frame': 'home' });
   await new Promise(r => setTimeout(r, 30));
   assert.equal(spawns.length, 1);
   assert.equal(stops.length, 0);
 
   // Changed settings stop old process and spawn new one with updated tag.
-  listener({ 'agy-armo.port': 50122, 'agy-armo.frame': 'auto' });
+  listener({ 'agy-armor.port': 50122, 'agy-armor.frame': 'auto' });
   await new Promise(r => setTimeout(r, 30));
   assert.deepEqual(stops, [firstTag]);
   assert.equal(spawns.length, 2);
@@ -511,8 +511,8 @@ test('main.mjs manages the named divert process, restarts on settings change, an
 
   const spawnsExternal = [];
   await activate({
-    plugin: { path: '/plugin/agy-armo' },
-    settings: { get: async () => ({ 'agy-armo.port': 50100 }), onChange: () => ({ dispose: () => {} }) },
+    plugin: { path: '/plugin/agy-armor' },
+    settings: { get: async () => ({ 'agy-armor.port': 50100 }), onChange: () => ({ dispose: () => {} }) },
     processes: { get: async () => null },
     spawn: async (...a) => { spawnsExternal.push(a); },
     onDispose: () => {},
@@ -522,7 +522,7 @@ test('main.mjs manages the named divert process, restarts on settings change, an
   // Old hosts without coda.processes.get skip gracefully without throwing.
   await deactivate();
   await activate({
-    plugin: { path: '/plugin/agy-armo' },
+    plugin: { path: '/plugin/agy-armor' },
     settings: { get: async () => ({}), onChange: () => ({ dispose: () => {} }) },
     onDispose: () => {},
   });

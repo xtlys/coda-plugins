@@ -406,4 +406,69 @@ describe('manifest processes, tools, agentTools and extended modes', () => {
     assert.ok(rules.includes('manifest.tools'), rules.join(', '));
     assert.ok(rules.includes('manifest.agentTools'), rules.join(', '));
   });
+
+  test('accepts valid isolated agent, uses/optionalUses, protocols, protocolImplementations and friendStreams', async () => {
+    const dir = plugin({
+      manifest: {
+        name: 'proto-agent',
+        version: '1.0.0',
+        uses: { 'coda/agent@1': ['read'] },
+        optionalUses: { 'coda/resource@1': ['read'], 'friends/agent-bridge@1': ['execution-grant'] },
+        contributes: {
+          protocols: [{
+            name: 'proto-agent/friend-runtime@1',
+            title: '好友运行时',
+            spec: { type: 'object', properties: {}, additionalProperties: false },
+            status: { type: 'object', properties: {}, additionalProperties: false },
+            operations: { 'forget-isolated': { input: { type: 'object' }, result: { type: 'object' } } },
+            permissions: { session: { title: '清理会话', read: true, operations: ['forget-isolated'] } },
+          }],
+          protocolImplementations: ['proto-agent/friend-runtime@1', 'coda/agent-runtime@1'],
+          friendStreams: [{ kind: 'coda/agent-runtime@1', streams: ['runtime-out', 'runtime-in', 'runtime-result'] }],
+          agents: [{
+            id: 'proto-agent',
+            displayName: 'Proto Agent',
+            icon: { light: 'icon.pdf', template: true },
+            command: 'exec node "$CODA_PLUGIN_PATH/agent.mjs"',
+            isolated: { command: 'exec node "$CODA_PLUGIN_PATH/isolated.mjs"' },
+          }],
+        },
+      },
+    });
+    const { report } = await checkPlugin(dir, { manifestOnly: true });
+    assert.deepEqual(report.failures, []);
+    assertPasses(report, ['manifest.agents', 'manifest.protocols']);
+  });
+
+  test('rejects invalid isolated agent, foreign protocol namespace, bad uses, and duplicate friendStreams', async () => {
+    const dir = plugin({
+      manifest: {
+        name: 'bad-proto',
+        version: '1.0.0',
+        uses: { 'invalid_proto': ['read'] },
+        contributes: {
+          protocols: [{
+            name: 'other-plugin/foo@1',
+            spec: {},
+            status: {},
+            operations: {},
+          }],
+          protocolImplementations: ['coda/agent-runtime@1', 'coda/agent-runtime@1'],
+          friendStreams: [{ kind: 'coda/agent-runtime@1', streams: [] }],
+          agents: [{
+            id: 'bad-proto',
+            displayName: 'Bad Proto',
+            icon: { light: 'icon.pdf', template: true },
+            command: 'exec node "$CODA_PLUGIN_PATH/agent.mjs"',
+            isolated: { command: 'a\nb', extra: true },
+          }],
+        },
+      },
+    });
+    const { report } = await checkPlugin(dir, { manifestOnly: true });
+    const rules = failed(report);
+    assert.ok(rules.includes('manifest.uses'), rules.join(', '));
+    assert.ok(rules.includes('manifest.protocols'), rules.join(', '));
+    assert.ok(rules.includes('manifest.agents'), rules.join(', '));
+  });
 });

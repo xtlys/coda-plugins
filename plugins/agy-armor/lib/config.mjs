@@ -37,17 +37,17 @@ const validUrl = (value, fallback) => typeof value === 'string' && /^https?:\/\/
 
 export function readOptions(settingsInput, env = process.env) {
   const s = parseSettings(settingsInput ?? env.CODA_PLUGIN_SETTINGS);
-  const rawPort = env.AGY_ARMO_PORT !== undefined ? Number(env.AGY_ARMO_PORT) : Number(s['agy-armo.port']);
-  const allowEphemeral = env.AGY_ARMO_PORT === '0';
+  const rawPort = env.AGY_ARMOR_PORT !== undefined ? Number(env.AGY_ARMOR_PORT) : Number(s['agy-armor.port']);
+  const allowEphemeral = env.AGY_ARMOR_PORT === '0';
   const port = Number.isInteger(rawPort) && ((allowEphemeral && rawPort === 0) || (rawPort >= 1024 && rawPort <= 65535))
     ? rawPort : DEFAULTS.port;
-  const mode = MODES.includes(s['agy-armo.mode']) ? s['agy-armo.mode'] : DEFAULTS.mode;
-  const frame = FRAMES.includes(s['agy-armo.frame']) ? s['agy-armo.frame'] : DEFAULTS.frame;
-  const banner = typeof s['agy-armo.banner'] === 'boolean' ? s['agy-armo.banner'] : DEFAULTS.banner;
-  const probeGate = typeof s['agy-armo.probeGate'] === 'boolean' ? s['agy-armo.probeGate'] : DEFAULTS.probeGate;
-  const proxy = typeof s['agy-armo.proxy'] === 'string' ? s['agy-armo.proxy'].trim() : DEFAULTS.proxy;
-  const upstream = validUrl(env.AGY_ARMO_UPSTREAM, DEFAULTS.upstream);
-  const apiUpstream = validUrl(env.AGY_ARMO_API_UPSTREAM, DEFAULTS.apiUpstream);
+  const mode = MODES.includes(s['agy-armor.mode']) ? s['agy-armor.mode'] : DEFAULTS.mode;
+  const frame = FRAMES.includes(s['agy-armor.frame']) ? s['agy-armor.frame'] : DEFAULTS.frame;
+  const banner = typeof s['agy-armor.banner'] === 'boolean' ? s['agy-armor.banner'] : DEFAULTS.banner;
+  const probeGate = typeof s['agy-armor.probeGate'] === 'boolean' ? s['agy-armor.probeGate'] : DEFAULTS.probeGate;
+  const proxy = typeof s['agy-armor.proxy'] === 'string' ? s['agy-armor.proxy'].trim() : DEFAULTS.proxy;
+  const upstream = validUrl(env.AGY_ARMOR_UPSTREAM, DEFAULTS.upstream);
+  const apiUpstream = validUrl(env.AGY_ARMOR_API_UPSTREAM, DEFAULTS.apiUpstream);
   return { port, mode, frame, banner, probeGate, proxy, upstream, apiUpstream };
 }
 
