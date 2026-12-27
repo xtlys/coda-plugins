@@ -11,20 +11,20 @@ import { ensureProxy } from '../lib/proxy.mjs';
 const env = process.env;
 
 if (env.CODA_AGENT_POLICY !== undefined) {
-  process.stderr.write('agy-armo 不支持封装会话（packaged），请改用原版 Antigravity。\n');
+  process.stderr.write('agy-armor 不支持封装会话（packaged），请改用原版 Antigravity。\n');
   process.exit(1);
 }
 
 let antigravityDir;
 try { antigravityDir = JSON.parse(env.CODA_PLUGIN_DEPENDENCIES || '{}').antigravity; } catch {}
 if (typeof antigravityDir !== 'string' || !isAbsolute(antigravityDir) || !existsSync(join(antigravityDir, 'agent', 'entry.mjs'))) {
-  process.stderr.write('agy-armo 需要 antigravity 插件提供 ACP 协议适配，请确认已安装 antigravity 插件并在 Coda 中重新安装 agy-armo。\n');
+  process.stderr.write('agy-armor 需要 antigravity 插件提供 ACP 协议适配，请确认已安装 antigravity 插件并在 Coda 中重新安装 agy-armor。\n');
   process.exit(1);
 }
 
 const stateDir = env.CODA_PLUGIN_STATE;
 if (typeof stateDir !== 'string' || !isAbsolute(stateDir)) {
-  process.stderr.write('agy-armo 缺少有效的插件状态目录（CODA_PLUGIN_STATE）。\n');
+  process.stderr.write('agy-armor 缺少有效的插件状态目录（CODA_PLUGIN_STATE）。\n');
   process.exit(1);
 }
 
@@ -39,7 +39,7 @@ let patched;
 try {
   patched = await ensurePatchedBinary({ source, stateDir, profileDir: cfg.profileDir });
 } catch (error) {
-  process.stderr.write(`agy-armo 准备补丁版 agy 副本失败：${error?.message || error}\n`);
+  process.stderr.write(`agy-armor 准备补丁版 agy 副本失败：${error?.message || error}\n`);
   process.exit(1);
 }
 
@@ -47,7 +47,7 @@ let proxy;
 try {
   proxy = await ensureProxy({ cfg });
 } catch (error) {
-  process.stderr.write(`agy-armo 启动本地 divert 代理失败：${error?.message || error}\n`);
+  process.stderr.write(`agy-armor 启动本地 divert 代理失败：${error?.message || error}\n`);
   process.exit(1);
 }
 

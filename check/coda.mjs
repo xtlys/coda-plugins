@@ -88,12 +88,14 @@ export const PANEL_ID = /^[a-z][a-z0-9-]{0,63}$/;
 export const POINT = /^[a-z][a-z0-9-]{0,39}$/;
 export const SETTING_KEY = /^[a-z][a-z0-9-]*(\.[a-z][A-Za-z0-9]*)+$/;
 export const CAPABILITY = /^[a-z][a-z0-9-]{0,63}$/;
-// Skills, processes, tools and agentTools supplement the pinned contract below: checked against live Coda plugin schemas.
+// Skills, processes, tools, agentTools and protocol contributions supplement the pinned contract below: checked against live Coda plugin schemas.
 export const CONTRIBUTES = ['configuration', 'capabilities', 'instructions', 'skills', 'panels', 'agents', 'extensionPoints', 'extensions', 'groups', 'commands', 'services',
-  'setup', 'processes', 'tools', 'agentTools'];
+  'setup', 'processes', 'tools', 'agentTools', 'protocols', 'protocolImplementations', 'friendStreams'];
 export const PROCESS_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 export const TOOL_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 export const TOOL_ENV_NAME = /^(?!CODA_)[A-Za-z_][A-Za-z0-9_]*$/;
+export const PROTOCOL_NAME = /^[a-z][a-z0-9-]{0,39}\/[a-z0-9][a-z0-9-]{0,39}@[1-9][0-9]*$/;
+export const OPERATION_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 // The bundled services a plugin turns on (`contributes.services`, docs/supervisor.md「独立服务进程」): their IDs.
 export const SERVICE = /^[a-z][a-z0-9-]{0,63}$/;
 // A command a plugin puts on every session's and step's PATH (`contributes.commands`): its name, as a shell finds it, which

@@ -19,7 +19,7 @@ plugins/copilot/         GitHub Copilot：转发原生 ACP，接入会话指令�
 plugins/dsh/             DeepSeek Harness：锁定官方 harness，默认 deepseek-flash，适配会话、审批、提问及后台活动
 plugins/dsh-upstreams/   DSH 多上游：保存成组的 base_url 与 API Key，在资源面板切换，下次模型调用生效
 plugins/dickda/          dickda Mode，提供三角色四工种协同工作流、Dual-Track Verification与 .dickda 资产控制台
-plugins/agy-armo/        Antigravity Armor：依赖原 antigravity 插件，隔离运行补丁版 agy 副本与内置本地 divert 代理，原版 agy 保持干净
+plugins/agy-armor/       Antigravity Armor：依赖原 antigravity 插件，隔离运行补丁版 agy 副本与内置本地 divert 代理，支持 agy-armor 命令行与夜曲跨机借用
 templates/agent/         最小的 Agent 插件：手写 ACP 的回声 Agent，演示会话指令、插话、Agent 活动与自主轮次
 templates/panel/         最小的面板插件：一张卡片、一条进度条、一个按钮
 bin/、check/             契约检查（仓库根的 package.json 就是它，@coda-console/plugin-check）
@@ -32,7 +32,7 @@ GitHub Copilot 的运行机安装、登录与验收见 [Copilot 插件说明](pl
 DeepSeek Harness 的 API Key 配置、1017 模型说明与 Coda 语义适配见 [DSH 插件说明](plugins/dsh/README.md)。
 多组 DSH 地址和密钥的配置、选择与删除见 [DSH 多上游插件说明](plugins/dsh-upstreams/README.md)。
 dickda Mode 工作流、三角色四工种分级协同与 `.dickda` 资产管理见 [dickda 插件说明](plugins/dickda/README.md)。
-独立补丁副本与内置 `divert` 本地改道代理的 Antigravity Armor 接入说明见 [Antigravity Armor 插件说明](plugins/agy-armo/README.md)。
+独立补丁副本、内置 `divert` 本地改道代理、命令行 `agy-armor` 与夜曲借用接入说明见 [Antigravity Armor 插件说明](plugins/agy-armor/README.md)。
 
 ## Coda 自带的插件
 

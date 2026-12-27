@@ -8,8 +8,8 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSyn
 import { basename, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { AGENT_ID, AGENT_LIMITS, BUILTIN_AGENTS, BUILTIN_COMMANDS, BUILTIN_GROUPS, BUILTIN_HERE, BUILTIN_PLUGINS, BUILTIN_REPOSITORY, CAPABILITY,
-  CODA_COMMANDS, COMMAND, COMMAND_LIMIT, CONTRIBUTES, DEPTH, ICON_LIMIT, INSTRUCTIONS_LIMIT, NPM, NPM_LOCK, PANEL_ID, PANEL_LIMITS, PLUGIN_ID, POINT,
-  PROCESS_NAME, SEGMENT, SERVICE, SETTING_KEY, SETUP_KEYS, SIZE_LIMIT, TOOL_ENV_NAME, TOOL_NAME } from './coda.mjs';
+  CODA_COMMANDS, COMMAND, COMMAND_LIMIT, CONTRIBUTES, DEPTH, ICON_LIMIT, INSTRUCTIONS_LIMIT, NPM, NPM_LOCK, OPERATION_NAME, PANEL_ID, PANEL_LIMITS,
+  PLUGIN_ID, POINT, PROCESS_NAME, PROTOCOL_NAME, SEGMENT, SERVICE, SETTING_KEY, SETUP_KEYS, SIZE_LIMIT, TOOL_ENV_NAME, TOOL_NAME } from './coda.mjs';
 
 class Invalid extends Error {}
 const check = (condition, message) => { if (!condition) throw new Invalid(message); };
@@ -137,12 +137,17 @@ function icon(dir, value, where) {
 }
 function agent(raw, where, dir) {
   object(raw, where);
-  keys(raw, ['id', 'displayName', 'icon', 'command', 'modes', 'skillsDir', 'configFiles', 'setupHint'], where);
+  keys(raw, ['id', 'displayName', 'icon', 'command', 'isolated', 'modes', 'skillsDir', 'configFiles', 'setupHint'], where);
   check(typeof raw.id === 'string' && AGENT_ID.test(raw.id), `${where} 的 id 只能用小写字母、数字和「-」，以字母开头，至多 40 个字符`);
   const at = `Agent ${raw.id}`, L = AGENT_LIMITS;
   object(raw.icon, `${at} 的 icon`);
   keys(raw.icon, ['light', 'dark', 'template'], `${at} 的 icon`);
   check(raw.icon.template === undefined || typeof raw.icon.template === 'boolean', `${at} 的 icon.template 须为开或关`);
+  if (raw.isolated !== undefined) {
+    object(raw.isolated, `${at} 的 isolated`);
+    keys(raw.isolated, ['command'], `${at} 的 isolated`);
+    line(raw.isolated.command, L.command, `${at} 的 isolated.command`);
+  }
   const modes = raw.modes ?? {};
   object(modes, `${at} 的 modes`);
   keys(modes, ['title', 'unset', 'note', 'manual', 'auto', 'full', 'safe', 'default'], `${at} 的 modes`);
@@ -431,6 +436,103 @@ export function checkManifest(dir, say) {
       }
     });
   }
+
+  const checkUses = (field, raw) => {
+    if (raw === undefined) return;
+    object(raw, field);
+    const entries = Object.entries(raw);
+    check(entries.length <= 100, `${field} 至多声明 100 个协议`);
+    for (const [proto, groups] of entries) {
+      check(PROTOCOL_NAME.test(proto) && proto.length <= 61, `${field} 的协议名无效：${proto}`);
+      check(Array.isArray(groups) && groups.length >= 1 && groups.length <= 50
+        && groups.every(g => typeof g === 'string' && OPERATION_NAME.test(g)) && new Set(groups).size === groups.length,
+      `${field}.${proto} 须为 1–50 个不重复的权限组名`);
+    }
+  };
+  part('manifest.uses', () => {
+    checkUses('uses', manifest.uses);
+    checkUses('optionalUses', manifest.optionalUses);
+  });
+
+  part('manifest.protocols', () => {
+    if (contributes.protocols !== undefined) {
+      check(Array.isArray(contributes.protocols) && contributes.protocols.length <= 50, 'contributes.protocols 须为至多 50 项协议定义的数组');
+      const seen = new Set();
+      contributes.protocols.forEach((def, i) => {
+        const where = `contributes.protocols[${i}]`;
+        object(def, where);
+        keys(def, ['name', 'title', 'description', 'plural', 'spec', 'status', 'operations', 'streams', 'events', 'resource', 'permissions'], where);
+        check(typeof def.name === 'string' && PROTOCOL_NAME.test(def.name) && def.name.length <= 61, `${where}.name 须为「命名空间/名字@大版本」`);
+        check(def.name.split('/')[0] === name, `${where}.name 的命名空间须等于插件 ID ${name}`);
+        check(!seen.has(def.name), `contributes.protocols 重复声明了协议 ${def.name}`);
+        seen.add(def.name);
+        if (def.events === undefined) {
+          check(def.spec !== undefined && def.status !== undefined && def.operations !== undefined, `${where} 须声明 spec、status 和 operations`);
+        }
+        if (def.operations !== undefined) {
+          object(def.operations, `${where}.operations`);
+          for (const op of Object.keys(def.operations)) check(OPERATION_NAME.test(op), `${where}.operations 的操作名无效：${op}`);
+        }
+        if (def.streams !== undefined) {
+          object(def.streams, `${where}.streams`);
+          for (const stream of Object.keys(def.streams)) check(OPERATION_NAME.test(stream), `${where}.streams 的流名无效：${stream}`);
+        }
+        if (def.permissions !== undefined) {
+          object(def.permissions, `${where}.permissions`);
+          for (const [group, spec] of Object.entries(def.permissions)) {
+            check(OPERATION_NAME.test(group), `${where}.permissions 的组名无效：${group}`);
+            object(spec, `${where}.permissions.${group}`);
+            line(spec.title, 100, `${where}.permissions.${group}.title`);
+          }
+        }
+      });
+    }
+    if (contributes.protocolImplementations !== undefined) {
+      check(Array.isArray(contributes.protocolImplementations) && contributes.protocolImplementations.length <= 100,
+        'contributes.protocolImplementations 须为至多 100 项的数组');
+      const seen = new Set();
+      contributes.protocolImplementations.forEach((item, i) => {
+        const where = `contributes.protocolImplementations[${i}]`;
+        let kind;
+        if (typeof item === 'string') {
+          kind = item;
+        } else {
+          object(item, where);
+          keys(item, ['kind', 'commands'], where);
+          kind = item.kind;
+          object(item.commands, `${where}.commands`);
+          const ops = Object.entries(item.commands);
+          check(ops.length >= 1, `${where}.commands 至少声明一项操作`);
+          for (const [op, rel] of ops) {
+            check(OPERATION_NAME.test(op), `${where}.commands 的操作名无效：${op}`);
+            const p = inside(rel, `${where}.commands.${op}`);
+            check(statSync(join(dir, p), { throwIfNoEntry: false })?.isFile(), `${where}.commands.${op} 文件不存在：${p}`);
+          }
+        }
+        check(typeof kind === 'string' && PROTOCOL_NAME.test(kind) && kind.length <= 61, `${where} 的协议名无效：${kind}`);
+        check(!seen.has(kind), `contributes.protocolImplementations 重复实现了协议 ${kind}`);
+        seen.add(kind);
+      });
+    }
+    if (contributes.friendStreams !== undefined) {
+      check(Array.isArray(contributes.friendStreams) && contributes.friendStreams.length <= 100,
+        'contributes.friendStreams 须为至多 100 项的数组');
+      const seen = new Set();
+      contributes.friendStreams.forEach((item, i) => {
+        const where = `contributes.friendStreams[${i}]`;
+        object(item, where);
+        keys(item, ['kind', 'streams'], where);
+        check(typeof item.kind === 'string' && PROTOCOL_NAME.test(item.kind) && item.kind.length <= 61, `${where}.kind 的协议名无效：${item.kind}`);
+        check(!seen.has(item.kind), `contributes.friendStreams 重复声明了协议 ${item.kind}`);
+        seen.add(item.kind);
+        check(Array.isArray(item.streams) && item.streams.length >= 1 && item.streams.length <= 64
+          && item.streams.every(s => typeof s === 'string' && OPERATION_NAME.test(s)) && new Set(item.streams).size === item.streams.length,
+        `${where}.streams 须为 1–64 个不重复的流名`);
+      });
+    }
+    const count = (contributes.protocols?.length ?? 0) + (contributes.protocolImplementations?.length ?? 0) + (contributes.friendStreams?.length ?? 0);
+    return count;
+  }, count => count ? `协议声明/实现 ${count} 项` : null);
 
   part('manifest.agentTools', () => {
     if (contributes.agentTools === undefined) return {};

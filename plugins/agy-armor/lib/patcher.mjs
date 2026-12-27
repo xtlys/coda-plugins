@@ -157,7 +157,7 @@ function defaultSign(filePath, buf) {
 }
 
 /**
- * 按需将原版 agy 复制到 CODA_PLUGIN_STATE/bin/agy-armo 并打等长补丁（绝不修改原版 agy）。
+ * 按需将原版 agy 复制到 CODA_PLUGIN_STATE/bin/agy-armor 并打等长补丁（绝不修改原版 agy）。
  * - 源二进制未变动时走快路径直接复用（< 1ms）；
  * - 变动时加文件锁：补丁 → 校验 → macOS ad-hoc 重签 → --version 活体自检 → 原子换位；
  * - 若新版补丁失败但已有上一份可用副本，保留旧副本并带警告降级继续，不中断会话。
@@ -168,7 +168,7 @@ export async function ensurePatchedBinary({
   profileDir = PROFILES_DIR,
   sign = defaultSign,
   checkStamp = stampCheck,
-  warn = msg => process.stderr.write(`agy-armo: ${msg}\n`),
+  warn = msg => process.stderr.write(`agy-armor: ${msg}\n`),
   now = Date.now,
   lockOptions = {},
 } = {}) {
@@ -181,7 +181,7 @@ export async function ensurePatchedBinary({
 
   const binDir = join(stateDir, 'bin');
   mkdirSync(binDir, { recursive: true, mode: 0o700 });
-  const patchedPath = join(binDir, IS_WIN ? 'agy-armo.exe' : 'agy-armo');
+  const patchedPath = join(binDir, IS_WIN ? 'agy-armor.exe' : 'agy-armor');
   const metaPath = join(binDir, 'meta.json');
   const lockPath = join(binDir, 'patch.lock');
   const profileSet = profilesFingerprint(profileDir);
@@ -227,7 +227,7 @@ export async function ensurePatchedBinary({
       return { binary: patchedPath, reused: true, version: prevMeta.patched.version ?? null, profileVersion: prevMeta.profileVersion ?? null };
     }
 
-    const tmpPath = join(binDir, `.agy-armo.${process.pid}.${randomUUID()}.tmp`);
+    const tmpPath = join(binDir, `.agy-armor.${process.pid}.${randomUUID()}.tmp`);
     try {
       let profileVersion = null;
       let alreadyArmored = false;
