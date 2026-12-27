@@ -42,6 +42,7 @@
 
 - 不声明 `packaged: true`（封装无工作区会话请继续使用原版 `Antigravity`）。
 - 跨机借用与原版 `Antigravity` 使用相同的 Coda 调度机制：在同一空间内选用了远程机器上的 `agy-armor`，或经好友借用时，Coda 自动通过夜曲在出借机沙箱启动；本机目录选本机 `agy-armor` 则直接走本机原生入口。
+- 夜曲隔离运行时要求本机已安装的 `antigravity` 插件版本为 `1.27.0` 及以上（1.x）；若版本低于此要求，注册与启动隔离运行时会直接拒绝并提示先更新 Antigravity 插件（本机原生入口与 `agy-armor` 命令行不受影响）。
 - macOS 上重补丁后会执行 ad-hoc 重签（`codesign --force --sign -`）。如果本机钥匙串里的 `gemini / antigravity` 凭据由官方签名版 `agy` 创建且 ACL 限制了访问应用，首次后台运行可能需要按系统提示放行钥匙串访问。
 
 ## 许可说明

@@ -6,7 +6,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentProcess } from '../../../check/process.mjs';
 import { clientCapabilities } from '../../../check/coda.mjs';
-import { buildIsolatedProfile, DIVERT_GUEST_HOST, resolveAntigravityDir } from '../../../plugins/agy-armor/lib/isolated-profile.mjs';
+import {
+  buildIsolatedProfile,
+  checkAntigravityCompatibility,
+  DIVERT_GUEST_HOST,
+  isCompatibleAntigravityVersion,
+  MIN_ANTIGRAVITY_VERSION,
+  resolveAntigravityDir,
+} from '../../../plugins/agy-armor/lib/isolated-profile.mjs';
 import { activate, deactivate } from '../../../plugins/agy-armor/main.mjs';
 import { OWN_MARKER_DEFAULT } from '../../../plugins/agy-armor/vendor/agarmor/host/verify.mjs';
 import { manifest, pluginEnv } from '../command.mjs';
@@ -96,7 +103,7 @@ export async function runLend(adapter, { input, output, onRuntime, onState }) {
 `);
 }
 
-test('buildIsolatedProfile maps divert.armor.test:<port> to host 127.0.0.1:<port> and validates ports', () => {
+test('buildIsolatedProfile maps divert.armor.test:<port> to host 127.0.0.1:<port> and validates ports and antigravity versions', () => {
   const profile = buildIsolatedProfile(50101);
   assert.equal(profile.env.CLOUD_CODE_URL, `http://${DIVERT_GUEST_HOST}:50101`);
   assert.equal(profile.env.GOOGLE_GEMINI_BASE_URL, `http://${DIVERT_GUEST_HOST}:50101`);
@@ -108,6 +115,104 @@ test('buildIsolatedProfile maps divert.armor.test:<port> to host 127.0.0.1:<port
   assert.throws(() => buildIsolatedProfile(0));
   assert.throws(() => buildIsolatedProfile(70000));
   assert.equal(resolveAntigravityDir({ CODA_PLUGIN_DEPENDENCIES: '{}' }), null);
+
+  assert.equal(MIN_ANTIGRAVITY_VERSION, '1.27.0');
+  assert.equal(isCompatibleAntigravityVersion('1.27.0'), true);
+  assert.equal(isCompatibleAntigravityVersion('1.27.4'), true);
+  assert.equal(isCompatibleAntigravityVersion('1.28.0'), true);
+  assert.equal(isCompatibleAntigravityVersion('1.23.0'), false);
+  assert.equal(isCompatibleAntigravityVersion('1.26.3'), false);
+  assert.equal(isCompatibleAntigravityVersion('1.27.0-rc.1'), false);
+  assert.equal(isCompatibleAntigravityVersion('2.0.0'), false);
+  assert.equal(isCompatibleAntigravityVersion('not-a-version'), false);
+  assert.equal(checkAntigravityCompatibility('/nonexistent-dir').ok, false);
+});
+
+test('isolated-entry and main.mjs reject incompatible antigravity versions and missing internal exports before launching lend', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'coda-agy-armor-compat-'));
+  const isoDir = join(root, 'iso');
+  const stateDir = join(root, 'state');
+  mkdirSync(isoDir, { recursive: true });
+  mkdirSync(stateDir, { recursive: true });
+  t.after(async () => {
+    await deactivate();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  // 1) Antigravity 1.23.0 (no onRuntime, no Turns.settle) & 1.26.3 (object onRuntime) must fail fast with upgrade hint.
+  for (const oldVersion of ['1.23.0', '1.26.3', '2.0.0']) {
+    const oldAnti = join(root, `anti-${oldVersion}`);
+    writeFakeAntigravityForIsolated(oldAnti, join(root, `desc-${oldVersion}.json`));
+    writeFileSync(join(oldAnti, 'package.json'), JSON.stringify({ name: 'antigravity', version: oldVersion, type: 'module' }));
+    if (oldVersion === '1.23.0') {
+      // Simulate 1.23.0 Turns without settle() and runLend that ignores onRuntime.
+      writeFileSync(join(oldAnti, 'agent', 'turns.mjs'), 'export class Turns { heard() {} begin() { return []; } screen(m) { return { before: [], keep: true, message: m }; } clear() {} }\n');
+      writeFileSync(join(oldAnti, 'agent', 'lend.mjs'), 'export async function runLend() { throw new Error("must never be called on incompatible version"); }\n');
+    }
+    const proc = new AgentProcess({
+      command: isolatedDecl.command,
+      cwd: root,
+      env: pluginEnv('agy-armor', {
+        CODA_NODE: process.execPath,
+        CODA_PLUGIN_STATE: stateDir,
+        CODA_ISOLATED_DIR: isoDir,
+        CODA_ISOLATED_MCP: 'http://127.0.0.1:1/mcp',
+        CODA_AGENT_SANDBOX_CANDIDATES: '[]',
+        CODA_PLUGIN_DEPENDENCIES: JSON.stringify({ antigravity: oldAnti }),
+      }),
+    });
+    t.after(async () => { await proc.terminate(1000); proc.kill(); });
+    const init = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: clientCapabilities() }, { timeout: 10_000 });
+    assert.ok(init.error, `version ${oldVersion} must return JSON-RPC error instead of hanging`);
+    assert.match(init.error.message, /1\.27\.0/);
+    assert.match(init.error.message, new RegExp(oldVersion.replaceAll('.', '\\.')));
+    assert.equal(existsSync(join(root, `desc-${oldVersion}.json`)), false);
+  }
+
+  // 2) Version 1.27.0 whose internal Turns lacks settle() must also be rejected by export contract check.
+  const broken127 = join(root, 'anti-broken-127');
+  writeFakeAntigravityForIsolated(broken127, join(root, 'desc-broken.json'));
+  writeFileSync(join(broken127, 'agent', 'turns.mjs'), 'export class Turns { heard() {} begin() { return []; } screen(m) { return { before: [], keep: true, message: m }; } clear() {} }\n');
+  const procBroken = new AgentProcess({
+    command: isolatedDecl.command,
+    cwd: root,
+    env: pluginEnv('agy-armor', {
+      CODA_NODE: process.execPath,
+      CODA_PLUGIN_STATE: stateDir,
+      CODA_ISOLATED_DIR: isoDir,
+      CODA_ISOLATED_MCP: 'http://127.0.0.1:1/mcp',
+      CODA_AGENT_SANDBOX_CANDIDATES: '[]',
+      CODA_PLUGIN_DEPENDENCIES: JSON.stringify({ antigravity: broken127 }),
+    }),
+  });
+  t.after(async () => { await procBroken.terminate(1000); procBroken.kill(); });
+  const brokenInit = await procBroken.request('initialize', { protocolVersion: 1, clientCapabilities: clientCapabilities() }, { timeout: 10_000 });
+  assert.ok(brokenInit.error);
+  assert.match(brokenInit.error.message, /Turns\.prototype\.settle/);
+
+  // 3) main.mjs must skip registering coda/agent-runtime@1 and agy-armor/friend-runtime@1 when antigravity < 1.27.0.
+  const oldForMain = join(root, 'anti-main-126');
+  mkdirSync(oldForMain, { recursive: true });
+  writeFileSync(join(oldForMain, 'package.json'), JSON.stringify({ name: 'antigravity', version: '1.26.3', type: 'module' }));
+  const puts = [];
+  let registered = false;
+  await activate({
+    plugin: { id: 'agy-armor', path: '/plugin/agy-armor', state: stateDir },
+    settings: { get: async () => ({ 'agy-armor.port': 50131 }), onChange: () => ({ dispose() {} }) },
+    processes: { get: async () => null },
+    spawn: async () => ({ stop: async () => {} }),
+    put: async (...args) => { puts.push(args); return { id: 'id', owner: 'm' }; },
+    list: async () => [],
+    handle: async () => ({ dispose() {} }),
+    protocols: { register: () => { registered = true; return { dispose() {} }; } },
+    onDispose: () => {},
+  }, {
+    probe: async () => true,
+    wait: async () => true,
+    resolveEnv: async () => ({ agy: '/fake/agy', antigravity: oldForMain }),
+  });
+  assert.equal(puts.length, 0, 'incompatible antigravity must not publish friend-runtime or agent-runtime records');
+  assert.equal(registered, false, 'incompatible antigravity must not register sandbox-catalog');
 });
 
 test('isolated-entry returns a JSON-RPC error when antigravity dependency or agy is missing', async t => {

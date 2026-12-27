@@ -7,7 +7,7 @@ import { isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline';
 import { PassThrough, Readable } from 'node:stream';
 import { buildDivertConfig } from '../lib/config.mjs';
-import { buildIsolatedProfile, importAntigravityModule, resolveAntigravityDir } from '../lib/isolated-profile.mjs';
+import { buildIsolatedProfile, loadAntigravityIsolated, resolveAntigravityDir } from '../lib/isolated-profile.mjs';
 import { ensurePatchedBinary, resolveSourceAgy } from '../lib/patcher.mjs';
 import { ensureProxy } from '../lib/proxy.mjs';
 
@@ -70,19 +70,18 @@ if (!antigravityDir) {
   process.exit(1);
 }
 
-const [lend, lendAdapter, instructionsMod, turnsMod, lendFile] = await Promise.all([
-  importAntigravityModule(antigravityDir, 'agent/lend.mjs'),
-  importAntigravityModule(antigravityDir, 'agent/lend-adapter.mjs'),
-  importAntigravityModule(antigravityDir, 'agent/instructions.mjs'),
-  importAntigravityModule(antigravityDir, 'agent/turns.mjs'),
-  importAntigravityModule(antigravityDir, 'agent/lend-file.mjs'),
-]);
+let isolatedModules;
+try {
+  isolatedModules = await loadAntigravityIsolated(antigravityDir);
+} catch (error) {
+  await failPreflight(error?.message || 'agy-armor 加载 antigravity 夜曲隔离模块失败');
+  process.exit(1);
+}
 
-const { compatibility, matches, nocturne, projectInstructions, readBinding, runLend, selectLayer, takeCandidates } = lend;
-const { antigravityAdapter } = lendAdapter;
-const { translateInstructions } = instructionsMod;
-const { Turns } = turnsMod;
-const { replaceCredentialFile } = lendFile;
+const {
+  compatibility, matches, nocturne, projectInstructions, readBinding, runLend, selectLayer, takeCandidates,
+  antigravityAdapter, translateInstructions, Turns, replaceCredentialFile,
+} = isolatedModules;
 
 let candidates;
 try {
@@ -240,7 +239,8 @@ try {
     output,
     input,
     onRuntime: runnerVersion => {
-      diagnostics = { v: 1, substrate: 'nocturne', ...(runnerVersion && { runnerVersion }) };
+      const version = typeof runnerVersion === 'string' && runnerVersion ? runnerVersion : undefined;
+      diagnostics = { v: 1, substrate: 'nocturne', ...(version && { runnerVersion: version }) };
       Readable.from(requests(), { objectMode: false }).pipe(input);
     },
     onState({ phase, projectEnvironment }) {

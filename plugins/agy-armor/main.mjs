@@ -8,7 +8,7 @@ import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import plugin from './package.json' with { type: 'json' };
 import { buildDivertConfig, processTag, readOptions } from './lib/config.mjs';
-import { buildIsolatedProfile, importAntigravityModule } from './lib/isolated-profile.mjs';
+import { buildIsolatedProfile, loadAntigravityRuntime } from './lib/isolated-profile.mjs';
 import { ensurePatchedBinary } from './lib/patcher.mjs';
 import { ensureProxy, probeAlive, waitAlive } from './lib/proxy.mjs';
 
@@ -52,29 +52,6 @@ function wrapCodaForRuntime(coda) {
       return Reflect.get(target, prop, receiver);
     },
   });
-}
-
-async function loadAntigravityRuntime(antigravityDir) {
-  const [isolatedRuntime, lendAdapter, lend, catalog, sealed] = await Promise.all([
-    importAntigravityModule(antigravityDir, 'isolated-runtime.mjs'),
-    importAntigravityModule(antigravityDir, 'agent/lend-adapter.mjs'),
-    importAntigravityModule(antigravityDir, 'agent/lend.mjs'),
-    importAntigravityModule(antigravityDir, 'agent/catalog.mjs'),
-    importAntigravityModule(antigravityDir, 'agent/sealed-runtime.mjs'),
-  ]);
-  return {
-    registerRuntime: isolatedRuntime.registerRuntime,
-    antigravityAdapter: lendAdapter.antigravityAdapter,
-    selectLayer: lend.selectLayer,
-    runLend: lend.runLend,
-    choices: catalog.choices,
-    LIMITS: catalog.LIMITS,
-    modelOption: catalog.modelOption,
-    readCatalog: catalog.readCatalog,
-    readLogin: sealed.readLogin,
-    rpc: sealed.rpc,
-    supported: sealed.supported,
-  };
 }
 
 async function probeCatalog({
